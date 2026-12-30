@@ -587,10 +587,11 @@ def main():
 
     pygame.init()
     renderer = AsciiRenderer(args.width, args.height, args.font_size)
-    # vsync alinha o flip ao refresh do monitor, evitando "piscadas" de
-    # quadro (pequenas travadas) num display de 60 Hz a 30 fps.
+    # VSync: com 27fps em monitor 60Hz causa judder (frame pacing).
+    # Desligado por padrão; tecla V liga/desliga.
+    vsync_on = False
     try:
-        screen = pygame.display.set_mode((renderer.sw, renderer.sh), vsync=1)
+        screen = pygame.display.set_mode((renderer.sw, renderer.sh), vsync=int(vsync_on))
     except (TypeError, pygame.error):
         screen = pygame.display.set_mode((renderer.sw, renderer.sh))
     pygame.display.set_caption("bloom_anna.py — girassol ASCII 3D (fisheye) + 'Anna'")
@@ -629,6 +630,13 @@ def main():
                     show_anna = not show_anna
                 elif event.key == pygame.K_w:
                     warp = not warp
+                elif event.key == pygame.K_v:
+                    vsync_on = not vsync_on
+                    try:
+                        screen = pygame.display.set_mode((renderer.sw, renderer.sh), vsync=int(vsync_on))
+                    except (TypeError, pygame.error):
+                        screen = pygame.display.set_mode((renderer.sw, renderer.sh))
+                    print(f"VSync: {'ON' if vsync_on else 'OFF'}")
                 elif event.key == pygame.K_SPACE:
                     paused = not paused
                     if not paused:
