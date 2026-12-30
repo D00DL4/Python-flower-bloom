@@ -294,10 +294,14 @@ def sample_text(text, font, step=3, threshold=60):
     return u, v, b, (w / float(h))
 
 
-# (raio, altura, tilt_x, tilt_z, veloc_giro, fase, brilho, repeticoes)
+# Configuração do texto "Anna" como superfície 2D curva no espaço 3D
+# (escala, z_start, z_end, offset_x, offset_y, tilt_x, tilt_y, veloc_giro, fase, brilho, profundidade_curva)
+# z_start: atrás da flor (visível, > -cam_dist)
+# z_end:  posição Z final (perto da flor mas visível)
+# offset_x/y: deslocamento final - LADO da flor, próx. ao centro da tela (menos fisheye)
 ANNA_LAYERS = [
-    (3.00, 1.02, 0.10, 0.00, 0.38, 0.0, 1.0, 4),
-    (3.55, 0.86, 0.95, 0.18, -0.25, 1.7, 0.92, 3),
+    (1.0, -3.0, +0.3, +2.2, +0.8, 0.15, 0.0, 0.25, 0.0, 1.00, 0.5),   # principal - direita, próximo centro
+    (1.0, -3.5, +0.1, -2.5, -0.5, 0.35, 0.1, -0.18, 1.2, 0.85, 0.7),  # eco - esquerda
 ]
 
 
@@ -315,11 +319,12 @@ def _organic_noise(seed, t, freq=1.0, amp=1.0, octaves=3):
 
 def anna_cloud(t, U, V, aspect, bloom=1.0, hug=0.0):
     """
-    Anna em aneis 3D vindo de TRÁS da flor (layer de trás).
-    Movimento orgânico tipo tentáculo/asa de pássaro.
+    Anna como superfície 2D LEGÍVEL vindo de TRÁS da flor.
+    Começa atrás (z≈-3), passa por cima/ao redor, termina À FRENTE (z≈+1.5).
+    Flor oclui naturalmente nas bordas = efeito "abraço" legível.
     
     bloom: 0..1 - abertura sincronizada com a flor
-    hug:   0..1 - progresso do "abraço" (vem de trás, envolve organicamente)
+    hug:   0..1 - progresso da aproximação (vem de trás, passa para frente)
     """
     if U.size == 0:
         return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0)
@@ -327,111 +332,104 @@ def anna_cloud(t, U, V, aspect, bloom=1.0, hug=0.0):
     # Abertura suave (cúbica como a flor)
     b = bloom * bloom * bloom
     
-    # Abraço: smoothstep mas com "overshoot" orgânico (vai um pouco além e volta)
+    # Progresso do "abraço": smoothstep com micro-overshoot orgânico
     h = hug * hug * (3.0 - 2.0 * hug)
-    # Adiciona um micro-overshoot orgânico no meio do abraço
-    h_organic = h + 0.08 * np.sin(h * np.pi) * (1.0 - h)
+    h_organic = h + 0.05 * np.sin(h * np.pi) * (1.0 - h)
 
-    p = U + 0.5  # coordenadas normalizadas do texto [0,1] x [0,1]
-    n_pts = p.size
+    # Coordenadas do texto: U,V em [-0.5, 0.5] x [-0.5, 0.5]
+    u = U
+    v = V
     
-    # Cada ponto do texto tem seu "DNA" orgânico baseado na posição
-    # Isso cria variação natural como tentáculos independentes
-    seed_x = p * 12.34 + 0.1
-    seed_y = (1.0 - p) * 56.78 + 0.2
-    seed_t = p * 9.99 + 0.3
+    # "DNA" orgânico por ponto
+    seed_x = (u + 0.5) * 12.34 + 0.1
+    seed_y = (v + 0.5) * 56.78 + 0.2
+    seed_t = (u + 0.5) * 9.99 + 0.3
     
     pos_list, nor_list, br_list = [], [], []
     
-    for layer_idx, (R, Hs, tx, tz, spin, ph, bright, K) in enumerate(ANNA_LAYERS):
-        ks = np.arange(K)
-        # Ângulo base + rotação lenta do anel
-        A = ((p[None, :] + ks[:, None]) / K) * (2.0 * math.pi) + spin * t + ph
-        Vr = np.broadcast_to(V[None, :], A.shape)  # coordenada vertical do texto
+    for layer_idx, (scale, z_start, z_end, offset_x, offset_y, tilt_x, tilt_y, spin, ph, bright, curve_depth) in enumerate(ANNA_LAYERS):
+        # ===== SUPERFÍCIE BASE 2D -> 3D =====
+        x_base = u * scale * 3.5
+        y_base = v * scale * 2.0
         
-        # ===== MOVIMENTO ORGÂNICO BASE (sempre ativo, mesmo antes do abraço) =====
-        # Cada "traço" da letra tem seu próprio ritmo respiratório
-        breath = 0.15 * np.sin(t * 0.7 + Vr * 3.0 + ph + seed_t * 2.0)
-        sway   = 0.08 * np.sin(t * 0.4 + Vr * 2.0 - ph + seed_x * 1.5)
-        tremor = 0.03 * np.sin(t * 2.3 + Vr * 5.0 + seed_y * 3.0)
+        # Curvatura orgânica suave (bowl raso)
+        r_from_center = np.sqrt(u*u + v*v) / 0.7
+        z_curve = -curve_depth * (r_from_center ** 1.5)
         
-        Aw = A + breath + sway + tremor
+        # ===== MOVIMENTO ORGÂNICO =====
+        breath = 0.10 * np.sin(t * 0.65 + ph)
+        wave_u = 0.06 * np.sin(t * 0.45 + u * 6.0 + ph) * (1.0 - h_organic * 0.5)
+        wave_v = 0.05 * np.sin(t * 0.55 + v * 5.0 - ph) * (1.0 - h_organic * 0.5)
+        tremor = 0.015 * np.sin(t * 2.1 + seed_t * 4.0)
         
-        # Raio base com pulso orgânico
-        rad_base = R * (1.0 + 0.04 * np.sin(A * 2.0 + t * 1.1 + ph))
-        rad_pulse = rad_base * (1.0 + 0.02 * np.sin(t * 0.9 + Vr * 4.0 + layer_idx))
+        # ===== Z: TRÁS (-3) -> LADO DA FLOR (+0.2 a +0.5) =====
+        # z_end é ao LADO da flor (z≈+0.5), não no centro (evita oclusão por pétalas)
+        z_target = z_end + z_curve
+        z = z_start + (z_target - z_start) * h_organic
         
-        # ===== POSIÇÃO INICIAL: ATRÁS DA FLOR (z negativo) =====
-        # Flor está em z≈0 com raio ~3.5. Anna começa em z = -5.5 a -6.5
-        # Camada externa (maior R) começa mais atrás
-        z_start = -5.8 - R * 0.4 - layer_idx * 0.3
+        # Ondulação Z durante movimento
+        z += 0.12 * np.sin(t * 0.7 + r_from_center * 3.0 + ph) * (1.0 - h_organic)
         
-        # Posição "final" no anel (onde Anna fica depois do abraço)
-        x_final = np.cos(Aw) * rad_pulse
-        z_final = np.sin(Aw) * rad_pulse
-        y_final = Vr * Hs + 0.05 * np.sin(A * 2.2 + t * 0.9 + ph) + 0.03 * np.sin(t * 1.5 + ph)
+        # ===== X,Y: FORMA DA LETRA + DESLOCAMENTO FINAL PARA LADO =====
+        x = x_base + wave_u + tremor
+        y = y_base + wave_v + tremor + breath * 0.2
         
-        # ===== ABRAÇO ORGÂNICO: interpolação não-linear com "personalidade" =====
-        # Cada ponto tem timing ligeiramente diferente (staggered)
-        stagger = 0.15 * seed_x + 0.1 * seed_y  # 0..0.25 atraso por ponto
-        h_local = np.clip((h_organic - stagger) / (1.0 - stagger + 1e-6), 0.0, 1.0)
+        # Aplica offset final (hug completo = offset total) para contornar a flor
+        x += offset_x * h_organic
+        y += offset_y * h_organic
         
-        # Curva de aproximação: começa devagar, acelera, desacelera no final (sigmoid-like)
-        approach = h_local * h_local * (3.0 - 2.0 * h_local)  # smoothstep
-        # Adiciona "hesitação" orgânica no meio do caminho
-        approach += 0.05 * np.sin(approach * np.pi * 2.0) * (1.0 - approach)
-        approach = np.clip(approach, 0.0, 1.0)
+        # Rotação lenta da superfície inteira
+        angle = spin * t + 0.12 * np.sin(t * 0.35 + ph) * (1.0 - h_organic)
+        ca, sa = np.cos(angle), np.sin(angle)
+        x_rot = ca * x - sa * y
+        y_rot = sa * x + ca * y
+        x, y = x_rot, y_rot
         
-        # Z: vem de trás (z_start) para a posição final no anel
-        # Mas NUNCA passa de z_final (a flor em z≈0 sempre oclui)
-        z = z_start + (z_final - z_start) * approach
+        # Inclinação inicial (vem "deitada", endireita)
+        tilt_factor = 1.0 - h_organic * 0.8
+        if tilt_x:
+            y_t = y * np.cos(tilt_x * tilt_factor) - z * np.sin(tilt_x * tilt_factor)
+            z = y * np.sin(tilt_x * tilt_factor) + z * np.cos(tilt_x * tilt_factor)
+            y = y_t
+        if tilt_y:
+            x_t = x * np.cos(tilt_y * tilt_factor) + z * np.sin(tilt_y * tilt_factor)
+            z = -x * np.sin(tilt_y * tilt_factor) + z * np.cos(tilt_y * tilt_factor)
+            x = x_t
         
-        # Raio: começa compacto (0.25x) e expande organicamente
-        rad = rad_pulse * (0.25 + 0.75 * approach)
-        # Micro-variação no raio por ponto (dedos do tentáculo)
-        rad *= 1.0 + 0.04 * np.sin(Vr * 8.0 + t * 1.7 + seed_x * 4.0) * (1.0 - approach * 0.5)
+        # ===== NORMAL (aponta para câmera = +Z) =====
+        nx = -u * curve_depth * 1.2 * r_from_center * 0.5
+        ny = -v * curve_depth * 1.2 * r_from_center * 0.5
+        nz = np.ones_like(u)
+        nn = np.sqrt(nx*nx + ny*ny + nz*nz)
+        nx, ny, nz = nx/nn, ny/nn, nz/nn
         
-        x = np.cos(Aw) * rad
-        # Z final já calculado acima; x usa o raio dinâmico
+        # Rotaciona normal junto
+        if tilt_x:
+            ny_t = ny * np.cos(tilt_x * tilt_factor) - nz * np.sin(tilt_x * tilt_factor)
+            nz = ny * np.sin(tilt_x * tilt_factor) + nz * np.cos(tilt_x * tilt_factor)
+            ny = ny_t
+        if tilt_y:
+            nx_t = nx * np.cos(tilt_y * tilt_factor) + nz * np.sin(tilt_y * tilt_factor)
+            nz = -nx * np.sin(tilt_y * tilt_factor) + nz * np.cos(tilt_y * tilt_factor)
+            nx = nx_t
+        nx_t = ca * nx - sa * ny
+        ny = sa * nx + ca * ny
+        nx = nx_t
         
-        # Y: sobe de uma posição mais baixa, com "impulso" orgânico
-        y_start = y_final - Hs * 0.6 - 0.3  # começa mais embaixo
-        y = y_start + (y_final - y_start) * approach
-        # Balanço lateral tipo tentáculo subindo
-        y += 0.12 * np.sin(t * 0.8 + Vr * 3.0 + seed_y * 2.5) * (1.0 - approach * 0.7)
-        y += 0.06 * np.sin(t * 1.5 + Vr * 6.0 + seed_x * 3.0) * approach * (1.0 - approach)
+        # ===== BRILHO: fade-in suave =====
+        visibility = h_organic * (0.5 + 0.5 * b)
+        heart = 0.08 * np.sin(t * 1.6 + ph) * h_organic
+        edge_fade = 1.0 - 0.25 * np.clip(r_from_center - 0.75, 0, 1) / 0.25
+        br = bright * visibility * (0.8 + 0.2 * h_organic + heart) * edge_fade
         
-        # Rotação extra durante o abraço (torção do tentáculo)
-        twist = 0.4 * np.sin(t * 0.6 + Vr * 2.5 + layer_idx) * (1.0 - approach)
-        Aw_twisted = Aw + twist
-        x = np.cos(Aw_twisted) * rad
-        z = np.sin(Aw_twisted) * rad
-        
-        # ===== NORMAL (para iluminação) =====
-        nx, ny, nz = np.cos(Aw_twisted), np.zeros_like(Aw_twisted), np.sin(Aw_twisted)
-        if tx or tz:
-            x, y, z = rot3v(x, y, z, tx, 0.0, tz)
-            nx, ny, nz = rot3v(nx, ny, nz, tx, 0.0, tz)
-        nn = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-9
-        nx, ny, nz = nx / nn, ny / nn, nz / nn
-        
-        # ===== BRILHO: fade-in orgânico =====
-        # Começa invisível, aparece conforme abraça
-        # Pulso "coração" durante o abraço
-        heart = 0.15 * np.sin(t * 1.8 + Vr * 4.0 + ph) * approach
-        visibility = approach * (0.5 + 0.5 * b)  # precisa de bloom E abraço
-        br = bright * visibility * (0.7 + 0.3 * h_organic + heart)
-        
-        # Achata para concatenação
-        pos_list.append(np.stack([x.ravel(), y.ravel(), z.ravel()], axis=-1))
-        nor_list.append(np.stack([nx.ravel(), ny.ravel(), nz.ravel()], axis=-1))
-        br_list.append(br.ravel())
+        pos_list.append(np.stack([x, y, z], axis=-1))
+        nor_list.append(np.stack([nx, ny, nz], axis=-1))
+        br_list.append(br)
 
     pos = np.concatenate(pos_list, axis=0)
     nor = np.concatenate(nor_list, axis=0)
     br  = np.concatenate(br_list, axis=0)
     
-    # Sem bloom = invisível
     if bloom <= 0:
         br = br * 0.0
     
@@ -511,8 +509,8 @@ class Scene:
         self.plant = build_plant()
 
         big_path = pygame.font.match_font("dejavusansmonobold") or renderer._find_font()
-        big = pygame.font.Font(big_path, 200)
-        self.U, self.V, self.B, self.aspect = sample_text(text, big, step=3)
+        big = pygame.font.Font(big_path, 240)
+        self.U, self.V, self.B, self.aspect = sample_text(text, big, step=2)
 
         self.focal = FISHEYE_FOCAL * renderer.sh
         self.cam_dist = CAM_DIST
