@@ -3,19 +3,22 @@
 """
 bloom_anna.py
 =============
-Um GIRASSOL 3D desabrochando, renderizado como ASCII de alta resolucao com
-pygame + numpy, com o nome "Anna" em rosa ondulando e se distorcendo ao redor
-de tudo.
+Um GIRASSOL 3D desabrochando, renderizado como ASCII ultra-detalhado com
+pygame + numpy, usando projecao FISHEYE (olho de peixe). O nome "Anna" em tom
+dourado envolve e ondula ao redor da flor, com o caule e as folhas completando
+a planta.
 
 Destaques
 ---------
-* Girassol: petalas douradas (2 camadas) + disco central com espiral de
-  sementes (filotaxia, angulo de ouro 137.5 graus).
-* Abertura organica "tipo asa": cada petala tem ATRASO e tremor proprios, entao
-  algumas se movem antes das outras -- nada de movimento 100% regular.
-* A flor e a protagonista; o "Anna" (rosa quente) envolve como uma moldura.
+* Girassol completo: petalas douradas (3 camadas), disco com espiral de
+  sementes (filotaxia), CAULE verde e FOLHAS.
+* Projecao FISHEYE equidistante: as petalas e tudo o mais curvam como numa
+  lente olho-de-peixe, dando um 3D mais bonito e envolvente.
+* Abertura organica "tipo asa": cada petala tem ATRASO e tremor proprios
+  (aleatorios), entao algumas se movem antes das outras.
+* "Anna" legivel em aneis 3D girando e ondulando, num tom dourado que combina
+  com o girassol.
 * Z-buffer ASCII, iluminacao difusa, distorcao de tela por ondas e glow.
-* Render rapido: atlas de glifos + composicao vetorizada em numpy.
 
 Controles
 ---------
@@ -26,7 +29,7 @@ Controles
 Uso
 ---
   python3 bloom_anna.py
-  python3 bloom_anna.py --width 1600 --height 900 --font-size 12
+  python3 bloom_anna.py --width 1920 --height 1080 --font-size 7
   python3 bloom_anna.py --preview preview/ --times 0,2,4,6,8,10,12
 """
 
@@ -41,29 +44,29 @@ import pygame.surfarray as surfarray
 # =========================================================
 # CONFIGURACAO
 # =========================================================
-WIDTH, HEIGHT = 1280, 720      # resolucao desejada (ajustada ao tamanho da celula)
+WIDTH, HEIGHT = 1600, 900     # resolucao alvo (ajustada ao tamanho da celula)
 FPS = 30
-FONT_SIZE = 11                 # menor = mais "pixels" ASCII (mais pesado)
-BLOOM_DURATION = 7.0           # segundos ate o girassol abrir totalmente
-TEXT = "Anna"                  # o nome estilizado
+FONT_SIZE = 8                 # menor = mais "pixels" ASCII (mais pesado)
+BLOOM_DURATION = 8.0          # segundos ate abrir totalmente
+TEXT = "Anna"
 
 # Direcao da luz (normalizada)
-LIGHT_DIR = np.array([0.35, -0.5, 0.79], dtype=np.float64)
+LIGHT_DIR = np.array([0.35, -0.4, 0.84], dtype=np.float64)
 LIGHT_DIR /= np.linalg.norm(LIGHT_DIR)
 
 # Rampa de luminosidade ASCII (do mais escuro ao mais denso)
 ASCII_RAMP = " .,:;-=+*#%@"
 
 # Distorcao de tela (campo de ondas que deforma o conjunto)
-WARP_AMP = 6.0                 # amplitude em pixels (deslocamento principal)
-WARP_AMP2 = 12.0               # amplitude secundaria (ondas lentas)
+WARP_AMP = 5.0                # amplitude em pixels
+WARP_AMP2 = 10.0              # amplitude secundaria (ondas lentas)
 
-# Brilho (bloom) aplicado a imagem final para dar profundidade
-GLOW = 0.7                     # 0 desliga
+# Brilho (bloom) aplicado a imagem final
+GLOW = 0.5                    # 0 desliga
 
-# Fatores de camera (girassol como protagonista)
-FOCAL_FACTOR = 0.95            # focal = FOCAL_FACTOR * altura
-CAM_DIST = 5.0                 # distancia da camera (maior = menos perspectiva)
+# Camera FISHEYE
+CAM_DIST = 4.6                # distancia do olho ao centro da cena
+FISHEYE_FOCAL = 0.88          # multiplicado pela altura da janela (px/radiano)
 
 GOLDEN = math.pi * (3.0 - math.sqrt(5.0))   # angulo de ouro (~137.5 graus)
 
@@ -71,6 +74,17 @@ GOLDEN = math.pi * (3.0 - math.sqrt(5.0))   # angulo de ouro (~137.5 graus)
 # =========================================================
 # UTILITARIOS MATEMATICOS
 # =========================================================
+def rot_matrix(rx, ry, rz):
+    """Matriz de rotacao 3x3 (ordem Z*Y*X)."""
+    cx, sx = math.cos(rx), math.sin(rx)
+    cy, sy = math.cos(ry), math.sin(ry)
+    cz, sz = math.cos(rz), math.sin(rz)
+    Rx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
+    Ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
+    Rz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
+    return Rz @ Ry @ Rx
+
+
 def rot3v(x, y, z, rx, ry, rz):
     """Rotacao vetorizada (arrays numpy)."""
     if rx:
@@ -85,166 +99,181 @@ def rot3v(x, y, z, rx, ry, rz):
     return x, y, z
 
 
-def rot_matrix(rx, ry, rz):
-    """Matriz de rotacao 3x3 (ordem Z*Y*X)."""
-    cx, sx = math.cos(rx), math.sin(rx)
-    cy, sy = math.cos(ry), math.sin(ry)
-    cz, sz = math.cos(rz), math.sin(rz)
-    Rx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
-    Ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
-    Rz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
-    return Rz @ Ry @ Rx
-
-
-def hsv_to_rgb(h, s, v):
-    """HSV -> RGB vetorizado. h em voltas (0..1), s/v em 0..1."""
-    h = np.mod(h, 1.0)
-    i = np.floor(h * 6.0)
-    f = h * 6.0 - i
-    i = i.astype(np.int64) % 6
-    p = v * (1.0 - s)
-    q = v * (1.0 - f * s)
-    t = v * (1.0 - (1.0 - f) * s)
-    r = np.select([i == 0, i == 1, i == 2, i == 3, i == 4, i == 5], [v, q, p, p, t, v])
-    g = np.select([i == 0, i == 1, i == 2, i == 3, i == 4, i == 5], [t, v, v, q, p, p])
-    b = np.select([i == 0, i == 1, i == 2, i == 3, i == 4, i == 5], [p, p, t, v, v, q])
-    return np.stack([r, g, b], axis=-1)
-
-
-def lerp_color(c1, c2, t):
-    t = max(0.0, min(1.0, float(t)))
-    return tuple(int(a + (b - a) * t) for a, b in zip(c1, c2))
-
-
 # =========================================================
-# GIRASSOL (malha 3D animada por petala)
+# GIRASSOL: MALHA DAS PETALAS (animada)
 # =========================================================
-def sunflower_mesh(seed=7):
-    """
-    Constroi a malha base do girassol. Guarda, por ponto, tudo que e' preciso
-    para animar depois: coordenadas locais, normal, azimute, coordenadas da
-    petala (u ao longo, v atraves), e parametros de movimento (atraso, tremor).
+def build_petals(rng):
+    """Malha base das petalas em 3 camadas + parametros de animacao."""
+    lx, ly, lz, nx, ny, nz = [], [], [], [], [], []
+    az, uu, vv, t0, t1, ph, delay, famp, ffreq = [], [], [], [], [], [], [], [], []
 
-    kind: 0 = petala, 1 = disco central.
-    """
-    rng = np.random.default_rng(seed)
-
-    lx, ly, lz = [], [], []
-    nx, ny, nz = [], [], []
-    az, uu, vv, kind, pid = [], [], [], [], []
-    t0, t1, ph, delay, famp, ffreq = [], [], [], [], [], []
-    seedv = []
-
-    # (n_petalas, escala, tilt_fechado, tilt_aberto, fase_az, u_steps, v_steps, raio_base)
+    # (n, escala, tilt_fechado, tilt_aberto, fase, u_steps, v_steps, raio_base)
     layers = [
-        (11, 0.88, 1.05, 0.12, 0.00, 12, 14, 0.76),   # petalas internas
-        (17, 1.45, 1.25, 0.14, 0.30, 16, 18, 0.78),   # petalas externas (longas)
+        (10, 0.62, 1.10, 0.13, 0.00, 12, 14, 0.78),   # internas (curtas)
+        (16, 1.05, 1.22, 0.16, 0.30, 16, 18, 0.80),   # medianas
+        (24, 1.52, 1.35, 0.18, 0.62, 18, 20, 0.82),   # externas (longas)
     ]
-    petal_id = 0
     for count, scale, tc, to, phase, us, vs, r0 in layers:
         for i in range(count):
             azi = (2.0 * math.pi * i) / count + phase
-            # aleatoriedade por petala -> movimento nao 100% regular
-            d = float(rng.uniform(0.0, 0.45))       # atraso na abertura
-            amp = float(rng.uniform(0.06, 0.16))    # amplitude do tremor (asa)
-            frq = float(rng.uniform(0.6, 1.7))      # frequencia do tremor
+            d = float(rng.uniform(0.0, 0.45))
+            amp = float(rng.uniform(0.05, 0.14))
+            frq = float(rng.uniform(0.6, 1.7))
             pph = float(rng.uniform(0.0, 2.0 * math.pi))
             for ui in range(us):
                 u = ui / (us - 1)
-                width = 0.13 * scale * math.sin(u * math.pi) ** 0.5
+                width = 0.14 * scale * math.sin(u * math.pi) ** 0.5
                 for vi in range(vs):
                     v = (vi / (vs - 1)) * 2.0 - 1.0
                     px = v * width
-                    py = r0 + u * scale               # comeca na borda do disco
-                    # leve concha + ondulacao da borda
+                    py = r0 + u * scale
                     pz = ((1.0 - v * v) * 0.05 * scale
-                          - (u * u) * 0.05 * scale
-                          + 0.018 * scale * math.sin(v * math.pi * 2.0) * u)
+                          - (u * u) * 0.04 * scale
+                          + 0.015 * scale * math.sin(v * math.pi * 2.0) * u)
                     lx.append(px); ly.append(py); lz.append(pz)
-                    nx.append(-v * 0.6); ny.append(-0.22 * u); nz.append(0.9)
-                    az.append(azi)
-                    uu.append(u); vv.append(abs(v)); kind.append(0); pid.append(petal_id)
+                    nx.append(-v * 0.6); ny.append(-0.18 * u); nz.append(0.9)
+                    az.append(azi); uu.append(u); vv.append(abs(v))
                     t0.append(tc); t1.append(to); ph.append(pph)
                     delay.append(d); famp.append(amp); ffreq.append(frq)
-                    seedv.append(0.0)
-            petal_id += 1
-
-    # Disco central com filotaxia (espiral de sementes)
-    N = 3600
-    R = 0.82
-    for i in range(N):
-        r = R * math.sqrt((i + 0.5) / N)
-        a = i * GOLDEN
-        px = r * math.cos(a)
-        py = r * math.sin(a)
-        pz = 0.15 * (1.0 - (r / R) ** 2)          # domo suave
-        lx.append(px); ly.append(py); lz.append(pz)
-        nrm = np.array([px * 0.5, py * 0.5, 1.0])
-        nrm /= np.linalg.norm(nrm)
-        nx.append(nrm[0]); ny.append(nrm[1]); nz.append(nrm[2])
-        az.append(0.0)
-        uu.append(r / R)                          # r_norm (0 centro -> 1 borda)
-        vv.append(0.0); kind.append(1); pid.append(-1)
-        t0.append(0.0); t1.append(0.0); ph.append(a)
-        delay.append(0.0); famp.append(0.0); ffreq.append(0.0)
-        # padrao de "sementes" ao longo da espiral
-        seedv.append(0.5 + 0.5 * math.sin(i * 0.55))
 
     f = lambda a: np.asarray(a, dtype=np.float64)
     return {
         "lx": f(lx), "ly": f(ly), "lz": f(lz),
         "nx": f(nx), "ny": f(ny), "nz": f(nz),
         "az": f(az), "u": f(uu), "v": f(vv),
-        "kind": np.asarray(kind, dtype=np.int8), "pid": np.asarray(pid, dtype=np.int64),
         "t0": f(t0), "t1": f(t1), "ph": f(ph),
         "delay": f(delay), "famp": f(famp), "ffreq": f(ffreq),
-        "seed": f(seedv),
     }
 
 
-def animate_sunflower(m, bloom, t):
-    """
-    Aplica a animacao de abertura + tremor "de asa" a malha e devolve
-    (posicoes (N,3), normais (N,3)) no espaco local.
-    """
-    # abertura com atraso por petala (stagger) + easing
-    d = m["delay"]
+def animate_petals(p, bloom, t):
+    """Abertura escalonada + tremor 'de asa'."""
+    d = p["delay"]
     pb = np.clip((bloom - d) / (1.0 - d + 1e-6), 0.0, 1.0)
-    pb = pb * pb * (3.0 - 2.0 * pb)                       # smoothstep
+    pb = pb * pb * (3.0 - 2.0 * pb)
 
-    tilt = m["t0"] + (m["t1"] - m["t0"]) * pb
+    tilt = p["t0"] + (p["t1"] - p["t0"]) * pb
+    flut = (p["famp"] * np.sin(t * p["ffreq"] + p["ph"])
+            * (0.2 + 0.8 * pb) * (0.3 + 0.7 * p["u"]))
+    tilt = tilt + flut + 0.02 * np.sin(t * 0.5 + p["ph"])
 
-    # tremor tipo asa: mais forte na ponta e depois que a petala abriu
-    flut = (m["famp"] * np.sin(t * m["ffreq"] + m["ph"])
-            * (0.25 + 0.75 * pb) * (0.3 + 0.7 * m["u"]))
-    flut += 0.03 * np.sin(t * 0.5 + m["ph"] * 0.5)        # respiracao lenta
-    tilt = tilt + flut
-
-    # rotacao sobre X por -tilt (por ponto)
     c, s = np.cos(tilt), np.sin(tilt)
-    y1 = m["ly"] * c + m["lz"] * s
-    z1 = -m["ly"] * s + m["lz"] * c
-    x1 = m["lx"]
-    ny1 = m["ny"] * c + m["nz"] * s
-    nz1 = -m["ny"] * s + m["nz"] * c
-    nx1 = m["nx"]
+    y1 = p["ly"] * c + p["lz"] * s
+    z1 = -p["ly"] * s + p["lz"] * c
+    x1 = p["lx"]
+    ny1 = p["ny"] * c + p["nz"] * s
+    nz1 = -p["ny"] * s + p["nz"] * c
+    nx1 = p["nx"]
 
-    # rotacao sobre Z pelo azimute (com leve torcao organica)
-    az = m["az"] + 0.05 * np.sin(t * 0.8 + m["ph"])
+    az = p["az"] + 0.05 * np.sin(t * 0.8 + p["ph"])
     ca, sa = np.cos(az), np.sin(az)
     X = x1 * ca - y1 * sa
     Y = x1 * sa + y1 * ca
-    Z = z1
     NX = nx1 * ca - ny1 * sa
     NY = nx1 * sa + ny1 * ca
-    NZ = nz1
-
-    return (np.stack([X, Y, Z], axis=1),
-            np.stack([NX, NY, NZ], axis=1))
+    return (np.stack([X, Y, z1], axis=1),
+            np.stack([NX, NY, nz1], axis=1))
 
 
 # =========================================================
-# TEXTO "Anna" -> ANEIS 3D que giram e ondulam (rosa)
+# DISCO (sementes) + CAULE + FOLHAS (estaticos)
+# =========================================================
+def build_disc():
+    N = 4600
+    R = 0.84
+    pos, nor, rn, seed = [], [], [], []
+    for i in range(N):
+        r = R * math.sqrt((i + 0.5) / N)
+        a = i * GOLDEN
+        px = r * math.cos(a)
+        py = r * math.sin(a)
+        pz = 0.16 * (1.0 - (r / R) ** 2) + 0.015 * math.sin(r * 9.0 - a * 3.0)
+        nrm = np.array([px * 0.45, py * 0.45, 1.0])
+        nrm /= np.linalg.norm(nrm)
+        pos.append((px, py, pz))
+        nor.append(tuple(nrm))
+        rn.append(r / R)
+        seed.append(0.5 + 0.5 * math.sin(i * 0.55))
+    return (np.asarray(pos, dtype=np.float64),
+            np.asarray(nor, dtype=np.float64),
+            np.asarray(rn, dtype=np.float64),
+            np.asarray(seed, dtype=np.float64))
+
+
+def build_stem():
+    """Caule: tubo verde afinando para baixo, com leve encurvamento."""
+    pos, nor, lenv = [], [], []
+    ns, nr = 60, 14
+    y0, y1 = -0.9, -3.0
+    for si in range(ns):
+        s = si / (ns - 1)
+        y = y0 + (y1 - y0) * s
+        x0 = 0.16 * math.sin(s * 1.1)
+        z0 = -0.14 - 0.5 * s
+        rad = 0.14 * (1.0 - 0.35 * s)
+        for j in range(nr):
+            a = 2.0 * math.pi * j / nr
+            px = x0 + rad * math.cos(a)
+            pz = z0 + rad * math.sin(a) * 0.6
+            pos.append((px, y, pz))
+            nor.append((math.cos(a), 0.1, math.sin(a) * 0.6))
+            lenv.append(s)
+    f = np.asarray
+    return (f(pos, dtype=np.float64), f(nor, dtype=np.float64), f(lenv, dtype=np.float64))
+
+
+def _leaf(origin, midrib, length, wscale, us=14, vs=10, bend=0.25, curl=0.0):
+    """Constroi uma folha eliptica. midrib: vetor unitario base->ponta."""
+    midrib = np.asarray(midrib, dtype=np.float64)
+    midrib /= np.linalg.norm(midrib)
+    up = np.array([0.0, 1.0, 0.0])
+    across = np.cross(midrib, up)
+    if np.linalg.norm(across) < 1e-6:
+        across = np.array([1.0, 0.0, 0.0])
+    across /= np.linalg.norm(across)
+    pos, nor, uu = [], [], []
+    for ui in range(us):
+        u = ui / (us - 1)
+        w = wscale * math.sin(math.pi * min(u * 1.1, 1.0))
+        for vi in range(vs):
+            v = (vi / (vs - 1)) * 2.0 - 1.0
+            p = np.asarray(origin) + midrib * (u * length) + across * (v * w)
+            p = p + midrib * (bend * u * u) + across * (curl * v * u * u)
+            pos.append(tuple(p))
+            nn = np.cross(midrib, across) + across * (-0.4 * v)
+            n = nn / (np.linalg.norm(nn) + 1e-9)
+            nor.append(tuple(n))
+            uu.append(u)
+    f = np.asarray
+    return (f(pos, dtype=np.float64), f(nor, dtype=np.float64), f(uu, dtype=np.float64))
+
+
+def build_plant():
+    """Junta disco + caule + folhas em arrays unicos."""
+    disc_p, disc_n, disc_rn, disc_seed = build_disc()
+    stem_p, stem_n, stem_len = build_stem()
+
+    leaves = [
+        ((0.02, -1.25, -0.26), (0.95, 0.55, 0.42), 0.95),
+        ((-0.06, -1.85, -0.36), (-0.95, 0.6, 0.4), 1.05),
+        ((0.05, -2.4, -0.48), (0.7, 0.7, 0.32), 0.75),
+    ]
+    lp, ln, lu = [], [], []
+    for (o, m, L) in leaves:
+        a, b, c = _leaf(o, m, L, 0.16)
+        lp.append(a); ln.append(b); lu.append(c)
+
+    return {
+        "disc_p": disc_p, "disc_n": disc_n, "disc_rn": disc_rn, "disc_seed": disc_seed,
+        "stem_p": stem_p, "stem_n": stem_n, "stem_len": stem_len,
+        "leaf_p": np.concatenate(lp, axis=0),
+        "leaf_n": np.concatenate(ln, axis=0),
+        "leaf_u": np.concatenate(lu, axis=0),
+    }
+
+
+# =========================================================
+# TEXTO "Anna" -> ANEIS 3D (dourado)
 # =========================================================
 def sample_text(text, font, step=3, threshold=60):
     """Rasteriza `text` e amostra pontos de tinta -> (u, v, brilho, aspecto)."""
@@ -265,36 +294,30 @@ def sample_text(text, font, step=3, threshold=60):
     return u, v, b, (w / float(h))
 
 
-# Cada anel: (raio, altura, tilt_x, tilt_z, velocidade_giro, fase, matiz_base, repeticoes)
-# Matiz ~0.93-0.96 = rosa quente, para combinar com o girassol.
+# (raio, altura, tilt_x, tilt_z, veloc_giro, fase, brilho, repeticoes)
 ANNA_LAYERS = [
-    (2.25, 0.72, 0.00, 0.00, 0.40, 0.0, 0.95, 4),
-    (2.72, 0.60, 1.22, 0.00, -0.28, 1.7, 0.93, 4),
+    (3.00, 1.02, 0.10, 0.00, 0.38, 0.0, 1.0, 4),
+    (3.55, 0.86, 0.95, 0.18, -0.25, 1.7, 0.92, 3),
 ]
 
 
-def anna_cloud(t, U, V, B, aspect):
-    """Constroi a nuvem de pontos do texto em aneis 3D ondulantes."""
+def anna_cloud(t, U, V, aspect):
+    """Constroi os pontos do texto em aneis 3D ondulantes (retorna pos, normal, brilho)."""
     if U.size == 0:
-        z = np.zeros((0, 3))
-        return z, z, np.zeros(0)
+        return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0)
 
-    p = (U + 0.5)
-    pos_list, nor_list, hue_list = [], [], []
-
-    for (R, Hs, tx, tz, spin, ph, hue0, K) in ANNA_LAYERS:
+    p = U + 0.5
+    pos_list, nor_list, br_list = [], [], []
+    for (R, Hs, tx, tz, spin, ph, bright, K) in ANNA_LAYERS:
         ks = np.arange(K)
         A = ((p[None, :] + ks[:, None]) / K) * (2.0 * math.pi) + spin * t + ph
         Vr = np.broadcast_to(V[None, :], A.shape)
-        Br = np.broadcast_to(B[None, :], A.shape)
 
-        # ondulacao (vertex-shader style)
-        Aw = A + 0.10 * np.sin(t * 0.7 + Vr * 2.6 + ph) + 0.04 * np.sin(t * 1.3 + A * 1.5)
-        rad = R * (1.0 + 0.05 * np.sin(A * 2.0 + t * 1.1 + ph))
-
+        Aw = A + 0.08 * np.sin(t * 0.7 + Vr * 2.6 + ph) + 0.03 * np.sin(t * 1.3 + A * 1.5)
+        rad = R * (1.0 + 0.04 * np.sin(A * 2.0 + t * 1.1 + ph))
         x = np.cos(Aw) * rad
         z = np.sin(Aw) * rad
-        y = Vr * Hs + 0.06 * np.sin(A * 2.2 + t * 0.9 + ph) + 0.04 * np.sin(t * 1.5 + ph)
+        y = Vr * Hs + 0.05 * np.sin(A * 2.2 + t * 0.9 + ph) + 0.03 * np.sin(t * 1.5 + ph)
 
         nx, ny, nz = np.cos(Aw), np.zeros_like(Aw), np.sin(Aw)
         if tx or tz:
@@ -302,17 +325,15 @@ def anna_cloud(t, U, V, B, aspect):
             nx, ny, nz = rot3v(nx, ny, nz, tx, 0.0, tz)
         nn = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-9
         nx, ny, nz = nx / nn, ny / nn, nz / nn
-
-        # matiz rosa com leve variacao
-        hue = hue0 + 0.035 * np.sin(A * 1.6 + t * 0.7 + ph)
+        br = bright * (0.85 + 0.15 * np.sin(A * 2.0 + t * 0.6 + ph))
 
         pos_list.append(np.stack([x.ravel(), y.ravel(), z.ravel()], axis=-1))
         nor_list.append(np.stack([nx.ravel(), ny.ravel(), nz.ravel()], axis=-1))
-        hue_list.append(hue.ravel())
+        br_list.append(br.ravel())
 
     return (np.concatenate(pos_list, axis=0),
             np.concatenate(nor_list, axis=0),
-            np.concatenate(hue_list, axis=0))
+            np.concatenate(br_list, axis=0))
 
 
 # =========================================================
@@ -358,15 +379,12 @@ class AsciiRenderer:
         glyphs = self.atlas[self.char_idx]
         col = self.color.astype(np.uint16)
         tinted = (glyphs.astype(np.uint16) * col[:, :, None, None, :]) // 255
-        frame = tinted.astype(np.uint8).transpose(1, 3, 0, 2, 4).reshape(
-            self.sw, self.sh, 3
-        )
+        frame = tinted.astype(np.uint8).transpose(1, 3, 0, 2, 4).reshape(self.sw, self.sh, 3)
         surfarray.blit_array(screen, frame)
 
-        # Glow rapido (reduz, escurece, re-expande) -- tudo em C.
         if GLOW > 0.0:
-            sw6, sh6 = max(1, self.sw // 6), max(1, self.sh // 6)
-            small = pygame.transform.smoothscale(screen, (sw6, sh6))
+            sw8, sh8 = max(1, self.sw // 8), max(1, self.sh // 8)
+            small = pygame.transform.smoothscale(screen, (sw8, sh8))
             g = int(GLOW * 255)
             small.fill((g, g, g), special_flags=pygame.BLEND_RGB_MULT)
             glow = pygame.transform.smoothscale(small, (self.sw, self.sh))
@@ -374,133 +392,160 @@ class AsciiRenderer:
 
 
 # =========================================================
-# CENA / RENDER
+# CENA / RENDER (projecao FISHEYE, iluminacao em 1 passada)
 # =========================================================
 class Scene:
+    # cor dourada do "Anna" (combina com o girassol)
+    _GOLD = np.array([255, 196, 64], dtype=np.float64)
+
     def __init__(self, renderer, text=TEXT):
         self.r = renderer
-        self.mesh = sunflower_mesh()
+        rng = np.random.default_rng(7)
+        self.petals = build_petals(rng)
+        self.plant = build_plant()
 
-        # Amostras do texto "Anna" (fonte grande e pesada)
         big_path = pygame.font.match_font("dejavusansmonobold") or renderer._find_font()
-        big = pygame.font.Font(big_path, 150)
+        big = pygame.font.Font(big_path, 200)
         self.U, self.V, self.B, self.aspect = sample_text(text, big, step=3)
 
-        self.focal = FOCAL_FACTOR * renderer.sh
+        self.focal = FISHEYE_FOCAL * renderer.sh
         self.cam_dist = CAM_DIST
         self.zbuf = np.full(renderer.cols * renderer.rows, -1e9, dtype=np.float64)
+
+        # limites (indices) de cada parte na lista global de pontos
+        self.n_petal = self.petals["lx"].size
+        self.n_disc = self.plant["disc_p"].shape[0]
+        self.n_stem = self.plant["stem_p"].shape[0]
+        self.n_leaf = self.plant["leaf_p"].shape[0]
+
+        self._c_stem_a = np.array([34, 96, 34])
+        self._c_stem_b = np.array([94, 168, 60])
+        self._c_leaf_a = np.array([22, 70, 24])
+        self._c_leaf_b = np.array([92, 160, 52])
 
     def render(self, screen, t, bloom, warp=True, show_anna=True):
         r = self.r
         cols, rows = r.cols, r.rows
         sw, sh = r.sw, r.sh
 
-        # ---- camera (girassol quase de frente, com leve balanco) ----
-        rx = 0.16 + 0.05 * math.sin(t * 0.5)
-        ry = 0.30 * math.sin(t * 0.18) + 0.08 * math.sin(t * 0.5)
+        # ---- camera ----
+        rx = 0.14 + 0.05 * math.sin(t * 0.5)
+        ry = 0.28 * math.sin(t * 0.16) + 0.07 * math.sin(t * 0.5)
         rz = 0.04 * math.sin(t * 0.3)
         R = rot_matrix(rx, ry, rz)
 
-        # ---- girassol animado ----
-        Pfl, Nfl = animate_sunflower(self.mesh, bloom, t)
-
-        # ---- anna ----
+        # ---- posicoes e normais de cada parte ----
+        Pp, Np = animate_petals(self.petals, bloom, t)
+        plant = self.plant
         if show_anna:
-            Pa, Na, huea = anna_cloud(t, self.U, self.V, self.B, self.aspect)
+            Pa, Na, bra = anna_cloud(t, self.U, self.V, self.aspect)
         else:
-            Pa, Na, huea = (np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0))
-
-        P = np.concatenate([Pfl, Pa], axis=0)
-        N = np.concatenate([Nfl, Na], axis=0)
-        n_flower = Pfl.shape[0]
+            Pa = np.zeros((0, 3)); Na = np.zeros((0, 3)); bra = np.zeros(0)
         n_anna = Pa.shape[0]
 
-        # ---- transforma para o espaco da camera ----
+        P = np.concatenate([Pp, plant["disc_p"], plant["stem_p"], plant["leaf_p"], Pa], axis=0)
+        N = np.concatenate([Np, plant["disc_n"], plant["stem_n"], plant["leaf_n"], Na], axis=0)
+
+        # ---- uma unica passada de camera + iluminacao ----
         Pr = P @ R.T
         Nr = N @ R.T
-        depth = self.cam_dist - Pr[:, 2]
-
-        # ---- iluminacao difusa ----
         nn = np.linalg.norm(Nr, axis=1) + 1e-9
         Nr = Nr / nn[:, None]
-        diff = np.abs(Nr @ LIGHT_DIR)
-        shade = np.clip(0.35 + 0.75 * diff, 0.15, 1.0)
-        fog = np.clip(1.15 - 0.05 * depth, 0.6, 1.0)
-        shade_f = shade * fog
+        shade = np.clip(0.34 + 0.76 * np.abs(Nr @ LIGHT_DIR), 0.12, 1.0)
 
-        # ---- cores ----
+        n0 = 0
+        n1 = self.n_petal
+        n2 = n1 + self.n_disc
+        n3 = n2 + self.n_stem
+        n4 = n3 + self.n_leaf
+        n5 = n4 + n_anna
+
+        s_pet = shade[n0:n1]
+        s_disc = shade[n1:n2]
+        s_stem = shade[n2:n3]
+        s_leaf = shade[n3:n4]
+        s_anna = shade[n4:n5]
+
+        # ---- cores e densidade de caracteres por parte ----
         color = np.zeros((P.shape[0], 3), dtype=np.float64)
         charf = np.zeros(P.shape[0], dtype=np.float64)
 
-        if n_flower:
-            m = self.mesh
-            pet = m["kind"] == 0
-            sh_fl = shade_f[:n_flower]
-            # fator de definicao das petalas: bordas/base um pouco mais escuras
-            def_pet = (1.0 - 0.38 * m["v"]) * (0.82 + 0.22 * m["u"])
-            petal_shade = sh_fl * def_pet
-            # gradiente do girassol: laranja (base) -> amarelo (ponta)
-            c_base = np.array([240, 150, 30]); c_mid = np.array([255, 210, 60])
-            c_tip = np.array([255, 252, 190])
-            pu = m["u"][:, None]                  # 0 (base) -> 1 (ponta)
-            grad = np.where(pu < 0.5, c_base + (c_mid - c_base) * (pu / 0.5),
-                            c_mid + (c_tip - c_mid) * ((pu - 0.5) / 0.5))
-            # disco central: chocolate bem escuro, com sementes e borda mais clara
-            c_in = np.array([14, 8, 2]); c_out = np.array([74, 50, 15])
-            pr = m["u"][:, None]
-            cen_col = (c_in + (c_out - c_in) * (pr ** 1.8)) * (0.5 + 0.75 * m["seed"][:, None])
-            color[:n_flower] = np.where(pet[:, None],
-                                        grad * petal_shade[:, None],
-                                        cen_col * sh_fl[:, None])
-            # densidade de caracteres: petalas densas (brilhantes), disco esparso (escuro)
-            charf[:n_flower] = np.where(pet,
-                                        np.clip(0.45 + 0.55 * petal_shade, 0.0, 1.0),
-                                        sh_fl * 0.45)
+        # petalas (gradiente laranja->amarelo)
+        pv_ = self.petals["v"]
+        pu_ = self.petals["u"][:, None]
+        psh = s_pet * (1.0 - 0.32 * pv_) * (0.85 + 0.2 * self.petals["u"])
+        c_base = np.array([242, 152, 30]); c_mid = np.array([255, 212, 62])
+        c_tip = np.array([255, 252, 195])
+        grad_pet = np.where(pu_ < 0.5, c_base + (c_mid - c_base) * (pu_ / 0.5),
+                            c_mid + (c_tip - c_mid) * ((pu_ - 0.5) / 0.5))
+        color[n0:n1] = grad_pet * psh[:, None]
+        charf[n0:n1] = np.clip(0.45 + 0.55 * psh, 0.0, 1.0)
 
+        # disco (chocolate escuro, sementes)
+        pr_ = self.plant["disc_rn"][:, None]
+        sd_ = self.plant["disc_seed"][:, None]
+        c_in = np.array([15, 9, 2]); c_out = np.array([82, 56, 17])
+        color[n1:n2] = (c_in + (c_out - c_in) * (pr_ ** 1.8)) * (0.5 + 0.75 * sd_) * s_disc[:, None]
+        charf[n1:n2] = s_disc * 0.5
+
+        # caule
+        sl_ = self.plant["stem_len"][:, None]
+        color[n2:n3] = (self._c_stem_a + (self._c_stem_b - self._c_stem_a) * sl_) * s_stem[:, None]
+        charf[n2:n3] = s_stem
+
+        # folhas (nervura central mais clara)
+        lu_ = self.plant["leaf_u"][:, None]
+        vein = 1.0 + 0.45 * np.exp(-((lu_ - 0.5) ** 2) / 0.02)
+        color[n3:n4] = np.clip(
+            (self._c_leaf_a + (self._c_leaf_b - self._c_leaf_a) * lu_) * s_leaf[:, None] * vein,
+            0, 255)
+        charf[n3:n4] = s_leaf
+
+        # anna (dourado, quase autoiluminado = legivel)
         if n_anna:
-            s = n_flower
-            val = np.clip(0.5 + 0.6 * shade_f[s:], 0.0, 1.0) * (0.48 + 0.4 * bloom)
-            rgb = hsv_to_rgb(huea, 0.48, val)
-            color[s:] = rgb * 255.0
-            charf[s:] = np.clip(0.55 + 0.4 * shade_f[s:], 0.0, 1.0)
+            val = np.clip(0.72 + 0.4 * s_anna, 0.0, 1.0) * (0.82 + 0.18 * bra)
+            color[n4:n5] = self._GOLD[None, :] * val[:, None]
+            charf[n4:n5] = np.clip(0.84 + 0.16 * s_anna, 0.0, 1.0)
 
-        # ---- projeta ----
-        keep = depth > 0.35
-        Pr = Pr[keep]
-        depth = depth[keep]
+        # ---- projecao FISHEYE equidistante ----
+        zc = Pr[:, 2] + self.cam_dist
+        keep = zc > 0.3
+        xc = Pr[:, 0][keep]
+        yc = Pr[:, 1][keep]
+        zcc = zc[keep]
         color = color[keep]
         charf = charf[keep]
+        near = -zcc
 
-        proj = self.focal / depth
-        sx = Pr[:, 0] * proj + sw * 0.5
-        sy = -Pr[:, 1] * proj + sh * 0.52
+        r2 = np.sqrt(xc * xc + yc * yc)
+        theta = np.arctan2(r2, zcc)
+        rs = self.focal * theta
+        dr = r2 + 1e-9
+        cx0 = sw * 0.5
+        cy0 = sh * 0.44
+        sx = cx0 + rs * xc / dr
+        sy = cy0 - rs * yc / dr
 
-        # ---- centraliza o girassol (compensa a assimetria da perspectiva) ----
-        nf = int(np.count_nonzero(keep[:n_flower])) if n_flower else 0
-        if nf > 4:
-            sx -= 0.5 * (sx[:nf].min() + sx[:nf].max()) - sw * 0.5
-            sy -= 0.5 * (sy[:nf].min() + sy[:nf].max()) - sh * 0.5
+        # fog axial suave
+        fog = np.clip(1.08 - 0.05 * (zcc - self.cam_dist), 0.62, 1.0)
+        color = np.clip(color * fog[:, None], 0, 255)
 
-        # ---- distorcao de tela (campo de ondas) ----
+        # ---- distorcao de tela ----
         if warp:
-            sx = sx + WARP_AMP * np.sin(sy * 0.013 + t * 1.6) + \
-                 WARP_AMP2 * np.sin(sy * 0.006 - t * 0.8)
-            sy = sy + WARP_AMP * np.sin(sx * 0.011 - t * 1.3) + \
-                 WARP_AMP2 * np.sin(sx * 0.005 + t * 1.0)
+            sx = sx + WARP_AMP * np.sin(sy * 0.013 + t * 1.6) + WARP_AMP2 * np.sin(sy * 0.006 - t * 0.8)
+            sy = sy + WARP_AMP * np.sin(sx * 0.011 - t * 1.3) + WARP_AMP2 * np.sin(sx * 0.005 + t * 1.0)
 
         cx = (sx / r.adv).astype(np.int64)
         cy = (sy / r.line).astype(np.int64)
         inside = (cx >= 0) & (cx < cols) & (cy >= 0) & (cy < rows)
-        cx, cy = cx[inside], cy[inside]
-        z = (self.cam_dist - depth)[inside]      # maior = mais perto
-        col_i = color[inside]
-        ch_i = charf[inside]
+        cx = cx[inside]; cy = cy[inside]; near = near[inside]
+        col_i = color[inside]; ch_i = charf[inside]
         idx = cy * cols + cx
 
-        # ---- z-buffer (vetorizado) ----
+        # ---- z-buffer ----
         self.zbuf[:] = -1e9
-        np.maximum.at(self.zbuf, idx, z)
-        win = z >= self.zbuf[idx] - 1e-6
+        np.maximum.at(self.zbuf, idx, near)
+        win = near >= self.zbuf[idx] - 1e-6
 
         r.char_idx[:] = 0
         r.color[:] = 0
@@ -518,7 +563,7 @@ class Scene:
 # LOOP PRINCIPAL
 # =========================================================
 def main():
-    ap = argparse.ArgumentParser(description="Girassol ASCII 3D com o nome Anna ondulando ao redor.")
+    ap = argparse.ArgumentParser(description="Girassol ASCII 3D (fisheye) + 'Anna' dourado.")
     ap.add_argument("--width", type=int, default=WIDTH)
     ap.add_argument("--height", type=int, default=HEIGHT)
     ap.add_argument("--font-size", type=int, default=FONT_SIZE)
@@ -538,7 +583,7 @@ def main():
     pygame.init()
     renderer = AsciiRenderer(args.width, args.height, args.font_size)
     screen = pygame.display.set_mode((renderer.sw, renderer.sh))
-    pygame.display.set_caption("bloom_anna.py — girassol ASCII 3D + 'Anna' ondulando")
+    pygame.display.set_caption("bloom_anna.py — girassol ASCII 3D (fisheye) + 'Anna'")
     scene = Scene(renderer, args.text)
 
     if preview:
