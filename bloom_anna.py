@@ -109,9 +109,9 @@ def build_petals(rng):
 
     # (n, escala, tilt_fechado, tilt_aberto, fase, u_steps, v_steps, raio_base)
     layers = [
-        (10, 0.62, 1.10, 0.13, 0.00, 12, 14, 0.78),   # internas (curtas)
-        (16, 1.05, 1.22, 0.16, 0.30, 16, 18, 0.80),   # medianas
-        (24, 1.52, 1.35, 0.18, 0.62, 18, 20, 0.82),   # externas (longas)
+        (10, 0.62, 1.10, 0.13, 0.00, 12, 12, 0.78),   # internas (curtas)
+        (16, 1.05, 1.22, 0.16, 0.30, 16, 16, 0.80),   # medianas
+        (24, 1.52, 1.35, 0.18, 0.62, 16, 16, 0.82),   # externas (longas)
     ]
     for count, scale, tc, to, phase, us, vs, r0 in layers:
         for i in range(count):
@@ -179,7 +179,7 @@ def animate_petals(p, bloom, t):
 # DISCO (sementes) + CAULE + FOLHAS (estaticos)
 # =========================================================
 def build_disc():
-    N = 4600
+    N = 3600
     R = 0.84
     pos, nor, rn, seed = [], [], [], []
     for i in range(N):
@@ -362,6 +362,8 @@ class AsciiRenderer:
             w = min(w, self.adv)
             self.atlas[i, :h, :w] = np.transpose(ga[:w, :h], (1, 0, 2))
 
+        # glifo e' cinza (R=G=B): manter canal unico reduz a indexacao em 3x
+        self.atlas_a16 = self.atlas[..., 0].astype(np.uint16)
         self.char_idx = np.zeros((self.rows, self.cols), dtype=np.int32)
         self.color = np.zeros((self.rows, self.cols, 3), dtype=np.uint8)
 
@@ -376,18 +378,20 @@ class AsciiRenderer:
 
     def compose(self, screen):
         """Compoe a grade de caracteres coloridos num array e envia a tela."""
-        glyphs = self.atlas[self.char_idx]
-        col = self.color.astype(np.uint16)
-        tinted = (glyphs.astype(np.uint16) * col[:, :, None, None, :]) // 255
-        frame = tinted.astype(np.uint8).transpose(1, 3, 0, 2, 4).reshape(self.sw, self.sh, 3)
+        alpha = self.atlas_a16[self.char_idx]                 # (r, c, line, adv) uint16
+        col = self.color.astype(np.uint16)[:, :, None, None, :]
+        tinted = (alpha[..., None] * col) >> 8                # (r, c, line, adv, 3)
+        # transpoe (view) e converte para uint8 contiguo numa unica copia
+        frame = np.ascontiguousarray(tinted.transpose(1, 3, 0, 2, 4),
+                                     dtype=np.uint8).reshape(self.sw, self.sh, 3)
         surfarray.blit_array(screen, frame)
 
         if GLOW > 0.0:
-            sw8, sh8 = max(1, self.sw // 8), max(1, self.sh // 8)
+            sw8, sh8 = max(1, self.sw // 10), max(1, self.sh // 10)
             small = pygame.transform.smoothscale(screen, (sw8, sh8))
             g = int(GLOW * 255)
             small.fill((g, g, g), special_flags=pygame.BLEND_RGB_MULT)
-            glow = pygame.transform.smoothscale(small, (self.sw, self.sh))
+            glow = pygame.transform.scale(small, (self.sw, self.sh))
             screen.blit(glow, (0, 0), special_flags=pygame.BLEND_RGB_ADD)
 
 
@@ -554,7 +558,7 @@ class Scene:
         r.color.reshape(-1, 3)[idx[win]] = col_i[win].astype(np.uint8)
 
         # ---- compoe ----
-        screen.fill((0, 0, 0))
+        # (sem screen.fill: o blit_array ja cobre a tela inteira)
         r.compose(screen)
         pygame.display.flip()
 
