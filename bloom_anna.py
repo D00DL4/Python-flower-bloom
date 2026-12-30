@@ -567,26 +567,32 @@ class Scene:
         pygame.display.flip()
 
     def _draw_signature(self, r):
-        """Escreve 'Anna' como um autografo ASCII no canto inferior direito."""
-        font_sig = pygame.font.Font(r._find_font(), max(8, r.adv))
+        """Escreve 'Anna' como um autografo ASCII legivel no canto inferior direito."""
+        # Fonte maior: ~20-24px em vez de 8px
+        sig_font_size = max(20, r.adv * 2)
+        font_sig = pygame.font.Font(r._find_font(), sig_font_size)
+        # bold + render mais grosso
+        font_sig.set_bold(True)
         surf = font_sig.render("Anna", True, (255, 255, 255), (0, 0, 0))
         arr = surfarray.array3d(surf)
         lum = arr[:, :, 0].astype(np.float64)
         w, h = lum.shape
 
-        base_col = r.cols - w - 2   # margem direita
-        base_row = r.rows - h - 1   # margem inferior
+        # Margem generosa
+        margin_x, margin_y = 4, 3
+        base_col = r.cols - w - margin_x
+        base_row = r.rows - h - margin_y
         if base_col < 0 or base_row < 0:
             return
 
-        # caracteres mais densos + dourado = parece tinta de caneta
+        # Threshold mais baixo pega mais contorno; usa @ (indice n-1) para maximo contraste
         for yy in range(h):
             ry_ = base_row + yy
             for xx in range(w):
-                if lum[xx, yy] > 150:
+                if lum[xx, yy] > 80:  # threshold mais permissivo
                     cx = base_col + xx
                     if 0 <= cx < r.cols and 0 <= ry_ < r.rows:
-                        r.char_idx[ry_, cx] = self.r.n - 1
+                        r.char_idx[ry_, cx] = self.r.n - 1  # '@' = mais denso
                         r.color[ry_, cx] = self._GOLD
 
 
