@@ -1,56 +1,38 @@
-# 🌻 flor-girassol
+<h1>bloomsunflower</h1>
 
-Uma animação em **ASCII** de um girassol desabrochando, com o nome **"Anna"**
-girando ao redor da flor em anéis dourados 3D.
+<p>Pure Python ASCII animation of a sunflower blooming petal by petal (with stem and leaves), paired with <strong>"Anna"</strong> spinning around it in 3D golden rings.</p>
 
-É puro Python — desenha tudo com caracteres de terminal (em alta resolução,
-com efeito de lente "olho de peixe").
+<p>Rendered as ASCII art with a fisheye lens effect and shaded characters (<code> . : ; - = + * # % @</code>).</p>
 
-![preview](preview.gif)
+<p><img src="preview.gif" alt="preview"></p>
 
-## O que é
+<h2>Usage</h2>
 
-Um girassol 3D que abre devagar, pétala por pétala (cada uma no seu tempo,
-como asas tremulando ao vento). O caule e as folhas completam a planta.
+<pre><code class="language-bash">pip install -r requirements.txt
+python bloom_anna.py</code></pre>
 
-A palavra **"Anna"** aparece em **anéis dourados 3D** que orbitam a flor.
-Ela tem sua própria animação de **abertura sincronizada com a flor** e, 
-no momento certo, faz um **"abraço" vindo por trás da flor** — os anéis 
-nascem atrás do caule, envolvem a flor e se expandem para a posição final.
+<p>Higher resolution / finer detail:</p>
 
-Tudo renderizado como arte ASCII: cada "pixel" é um caractere (` . : ; - = + *
-# % @`), colorido e com brilho.
+<pre><code class="language-bash">python bloom_anna.py --width 1920 --height 1080 --font-size 7</code></pre>
 
-## Como rodar
+<h2>Controls</h2>
 
-```bash
-# instalar as dependências (elas estão no requirements.txt)
-pip install -r requirements.txt
+<p>While the animation is running, you can control playback and visuals in real time:</p>
 
-# rodar a animação
-python bloom_anna.py
-```
+<ul>
+  <li><strong><code>Esc</code> / <code>Q</code></strong> — Closes the animation window.</li>
+  <li><strong><code>R</code></strong> — Restarts the blooming animation from the beginning.</li>
+  <li><strong><code>A</code></strong> — Toggles the orbiting <code>"Anna"</code> golden rings on or off.</li>
+  <li><strong><code>W</code></strong> — Toggles the fisheye lens distortion effect on or off.</li>
+  <li><strong><code>Space</code></strong> — Pauses or resumes the animation.</li>
+</ul>
 
-Controles:
+<h2>Files</h2>
 
-| Tecla      | Faz o quê                     |
-|------------|-------------------------------|
-| `Esc`/`Q`  | Fecha                        |
-| `R`        | Reinicia o desabrochar       |
-| `A`        | Liga/desliga o "Anna" girante |
-| `W`        | Liga/desliga a distorção     |
-| `Espaço`   | Pausa                        |
-
-Dá para aumentar a resolução e os detalhes:
-
-```bash
-python bloom_anna.py --width 1920 --height 1080 --font-size 7
-```
-
-## O que tem aqui
-
-- `bloom_anna.py` — a animação (girassol + Anna em anéis com abraço).
-- `bloom3d.py` — a versão antiga (só a flor, sem Anna e sem caule).
-- `preview.gif` — uma amostra do resultado.
-- `make_gif.py` — gera o `preview.gif` (precisa de `Pillow`).
-- `requirements.txt` — as dependências para rodar (`pygame` e `numpy`).
+<ul>
+  <li><code>bloom_anna.py</code> — Main animation (sunflower + orbiting <code>"Anna"</code> rings)</li>
+  <li><code>bloom3d.py</code> — Earlier version (flower only, no <code>"Anna"</code> or stem)</li>
+  <li><code>preview.gif</code> — Sample output</li>
+  <li><code>make_gif.py</code> — Generates <code>preview.gif</code> (requires <code>Pillow</code>)</li>
+  <li><code>requirements.txt</code> — Dependencies (<code>pygame</code>, <code>numpy</code>)</li>
+</ul>
