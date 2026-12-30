@@ -301,63 +301,128 @@ ANNA_LAYERS = [
 ]
 
 
+def _organic_noise(seed, t, freq=1.0, amp=1.0, octaves=3):
+    """Ruído orgânico tipo Perlin simplificado: soma de senoidais com fases baseadas no seed."""
+    rng = np.random.default_rng(int(seed * 10000) & 0xFFFFFFFF)
+    phases = rng.uniform(0, 2*np.pi, octaves)
+    freqs = freq * (2.0 ** np.arange(octaves))
+    amps = amp * (0.5 ** np.arange(octaves))
+    out = 0.0
+    for f, a, ph in zip(freqs, amps, phases):
+        out += a * np.sin(f * t + ph)
+    return out
+
+
 def anna_cloud(t, U, V, aspect, bloom=1.0, hug=0.0):
     """
-    Constroi os pontos do texto em aneis 3D com animacao de abertura + abraco.
+    Anna em aneis 3D vindo de TRÁS da flor (layer de trás).
+    Movimento orgânico tipo tentáculo/asa de pássaro.
     
-    bloom: 0..1 - abertura do texto (igual a flor)
-    hug:   0..1 - intensidade do "abraco" vindo de tras da flor
+    bloom: 0..1 - abertura sincronizada com a flor
+    hug:   0..1 - progresso do "abraço" (vem de trás, envolve organicamente)
     """
     if U.size == 0:
         return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0)
 
-    # Fator de "abertura" suave (igual a flor: cubica para aceleracao suave)
+    # Abertura suave (cúbica como a flor)
     b = bloom * bloom * bloom
     
-    # Fator de abraco: comeca atras da flor (z negativo) e envolve para frente
-    # hug=0 -> texto atras da flor (invisivel); hug=1 -> posicao final nos aneis
-    h = hug * hug * (3.0 - 2.0 * hug)  # smoothstep
+    # Abraço: smoothstep mas com "overshoot" orgânico (vai um pouco além e volta)
+    h = hug * hug * (3.0 - 2.0 * hug)
+    # Adiciona um micro-overshoot orgânico no meio do abraço
+    h_organic = h + 0.08 * np.sin(h * np.pi) * (1.0 - h)
 
-    p = U + 0.5
+    p = U + 0.5  # coordenadas normalizadas do texto [0,1] x [0,1]
+    n_pts = p.size
+    
+    # Cada ponto do texto tem seu "DNA" orgânico baseado na posição
+    # Isso cria variação natural como tentáculos independentes
+    seed_x = p * 12.34 + 0.1
+    seed_y = (1.0 - p) * 56.78 + 0.2
+    seed_t = p * 9.99 + 0.3
+    
     pos_list, nor_list, br_list = [], [], []
-    for (R, Hs, tx, tz, spin, ph, bright, K) in ANNA_LAYERS:
+    
+    for layer_idx, (R, Hs, tx, tz, spin, ph, bright, K) in enumerate(ANNA_LAYERS):
         ks = np.arange(K)
+        # Ângulo base + rotação lenta do anel
         A = ((p[None, :] + ks[:, None]) / K) * (2.0 * math.pi) + spin * t + ph
-        Vr = np.broadcast_to(V[None, :], A.shape)
-
-        # Ondulacao suave
-        Aw = A + 0.08 * np.sin(t * 0.7 + Vr * 2.6 + ph) + 0.03 * np.sin(t * 1.3 + A * 1.5)
-        rad = R * (1.0 + 0.04 * np.sin(A * 2.0 + t * 1.1 + ph))
+        Vr = np.broadcast_to(V[None, :], A.shape)  # coordenada vertical do texto
         
-        # Posicao base no anel
+        # ===== MOVIMENTO ORGÂNICO BASE (sempre ativo, mesmo antes do abraço) =====
+        # Cada "traço" da letra tem seu próprio ritmo respiratório
+        breath = 0.15 * np.sin(t * 0.7 + Vr * 3.0 + ph + seed_t * 2.0)
+        sway   = 0.08 * np.sin(t * 0.4 + Vr * 2.0 - ph + seed_x * 1.5)
+        tremor = 0.03 * np.sin(t * 2.3 + Vr * 5.0 + seed_y * 3.0)
+        
+        Aw = A + breath + sway + tremor
+        
+        # Raio base com pulso orgânico
+        rad_base = R * (1.0 + 0.04 * np.sin(A * 2.0 + t * 1.1 + ph))
+        rad_pulse = rad_base * (1.0 + 0.02 * np.sin(t * 0.9 + Vr * 4.0 + layer_idx))
+        
+        # ===== POSIÇÃO INICIAL: ATRÁS DA FLOR (z negativo) =====
+        # Flor está em z≈0 com raio ~3.5. Anna começa em z = -5.5 a -6.5
+        # Camada externa (maior R) começa mais atrás
+        z_start = -5.8 - R * 0.4 - layer_idx * 0.3
+        
+        # Posição "final" no anel (onde Anna fica depois do abraço)
+        x_final = np.cos(Aw) * rad_pulse
+        z_final = np.sin(Aw) * rad_pulse
+        y_final = Vr * Hs + 0.05 * np.sin(A * 2.2 + t * 0.9 + ph) + 0.03 * np.sin(t * 1.5 + ph)
+        
+        # ===== ABRAÇO ORGÂNICO: interpolação não-linear com "personalidade" =====
+        # Cada ponto tem timing ligeiramente diferente (staggered)
+        stagger = 0.15 * seed_x + 0.1 * seed_y  # 0..0.25 atraso por ponto
+        h_local = np.clip((h_organic - stagger) / (1.0 - stagger + 1e-6), 0.0, 1.0)
+        
+        # Curva de aproximação: começa devagar, acelera, desacelera no final (sigmoid-like)
+        approach = h_local * h_local * (3.0 - 2.0 * h_local)  # smoothstep
+        # Adiciona "hesitação" orgânica no meio do caminho
+        approach += 0.05 * np.sin(approach * np.pi * 2.0) * (1.0 - approach)
+        approach = np.clip(approach, 0.0, 1.0)
+        
+        # Z: vem de trás (z_start) para a posição final no anel
+        # Mas NUNCA passa de z_final (a flor em z≈0 sempre oclui)
+        z = z_start + (z_final - z_start) * approach
+        
+        # Raio: começa compacto (0.25x) e expande organicamente
+        rad = rad_pulse * (0.25 + 0.75 * approach)
+        # Micro-variação no raio por ponto (dedos do tentáculo)
+        rad *= 1.0 + 0.04 * np.sin(Vr * 8.0 + t * 1.7 + seed_x * 4.0) * (1.0 - approach * 0.5)
+        
         x = np.cos(Aw) * rad
-        z = np.sin(Aw) * rad
-        y = Vr * Hs + 0.05 * np.sin(A * 2.2 + t * 0.9 + ph) + 0.03 * np.sin(t * 1.5 + ph)
-
-        # --- ABRACO: comeca atras da flor (z ~ -4) e vem para frente ---
-        # A flor esta centrada em z=0 com raio ~3, entao comeca em z ~ -4 a -5
-        z_hug_start = -4.5 - R * 0.3  # camadas mais externas comecam mais atras
-        z = z * h + z_hug_start * (1.0 - h)
+        # Z final já calculado acima; x usa o raio dinâmico
         
-        # Tambem escala o raio durante o abraco (comeca compacto, expande)
-        rad_hug = rad * h + rad * 0.3 * (1.0 - h)
-        x = np.cos(Aw) * rad_hug
-        z = np.sin(Aw) * rad_hug + (z - np.sin(Aw) * rad)  # mantem a transicao z
+        # Y: sobe de uma posição mais baixa, com "impulso" orgânico
+        y_start = y_final - Hs * 0.6 - 0.3  # começa mais embaixo
+        y = y_start + (y_final - y_start) * approach
+        # Balanço lateral tipo tentáculo subindo
+        y += 0.12 * np.sin(t * 0.8 + Vr * 3.0 + seed_y * 2.5) * (1.0 - approach * 0.7)
+        y += 0.06 * np.sin(t * 1.5 + Vr * 6.0 + seed_x * 3.0) * approach * (1.0 - approach)
         
-        # Y tambem sobe suavemente durante o abraco (vem de baixo)
-        y = y * h + (y - Hs * 0.5) * (1.0 - h)
-
-        # Normal base
-        nx, ny, nz = np.cos(Aw), np.zeros_like(Aw), np.sin(Aw)
+        # Rotação extra durante o abraço (torção do tentáculo)
+        twist = 0.4 * np.sin(t * 0.6 + Vr * 2.5 + layer_idx) * (1.0 - approach)
+        Aw_twisted = Aw + twist
+        x = np.cos(Aw_twisted) * rad
+        z = np.sin(Aw_twisted) * rad
+        
+        # ===== NORMAL (para iluminação) =====
+        nx, ny, nz = np.cos(Aw_twisted), np.zeros_like(Aw_twisted), np.sin(Aw_twisted)
         if tx or tz:
             x, y, z = rot3v(x, y, z, tx, 0.0, tz)
             nx, ny, nz = rot3v(nx, ny, nz, tx, 0.0, tz)
         nn = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-9
         nx, ny, nz = nx / nn, ny / nn, nz / nn
         
-        # Brilho: fade-in com bloom + pulso suave durante o abraco
-        br = bright * (0.6 + 0.4 * h) * b * (0.85 + 0.15 * np.sin(A * 2.0 + t * 0.6 + ph))
-
+        # ===== BRILHO: fade-in orgânico =====
+        # Começa invisível, aparece conforme abraça
+        # Pulso "coração" durante o abraço
+        heart = 0.15 * np.sin(t * 1.8 + Vr * 4.0 + ph) * approach
+        visibility = approach * (0.5 + 0.5 * b)  # precisa de bloom E abraço
+        br = bright * visibility * (0.7 + 0.3 * h_organic + heart)
+        
+        # Achata para concatenação
         pos_list.append(np.stack([x.ravel(), y.ravel(), z.ravel()], axis=-1))
         nor_list.append(np.stack([nx.ravel(), ny.ravel(), nz.ravel()], axis=-1))
         br_list.append(br.ravel())
@@ -366,7 +431,7 @@ def anna_cloud(t, U, V, aspect, bloom=1.0, hug=0.0):
     nor = np.concatenate(nor_list, axis=0)
     br  = np.concatenate(br_list, axis=0)
     
-    # Fade-out total se bloom=0
+    # Sem bloom = invisível
     if bloom <= 0:
         br = br * 0.0
     
