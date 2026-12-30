@@ -586,7 +586,12 @@ def main():
 
     pygame.init()
     renderer = AsciiRenderer(args.width, args.height, args.font_size)
-    screen = pygame.display.set_mode((renderer.sw, renderer.sh))
+    # vsync alinha o flip ao refresh do monitor, evitando "piscadas" de
+    # quadro (pequenas travadas) num display de 60 Hz a 30 fps.
+    try:
+        screen = pygame.display.set_mode((renderer.sw, renderer.sh), vsync=1)
+    except (TypeError, pygame.error):
+        screen = pygame.display.set_mode((renderer.sw, renderer.sh))
     pygame.display.set_caption("bloom_anna.py — girassol ASCII 3D (fisheye) + 'Anna'")
     scene = Scene(renderer, args.text)
 
