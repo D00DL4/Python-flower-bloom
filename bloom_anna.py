@@ -109,9 +109,9 @@ def build_petals(rng):
 
     # (n, escala, tilt_fechado, tilt_aberto, fase, u_steps, v_steps, raio_base)
     layers = [
-        (10, 0.62, 1.10, 0.13, 0.00, 12, 12, 0.78),   # internas (curtas)
-        (16, 1.05, 1.22, 0.16, 0.30, 16, 16, 0.80),   # medianas
-        (24, 1.52, 1.35, 0.18, 0.62, 16, 16, 0.82),   # externas (longas)
+        (14, 0.62, 1.10, 0.13, 0.00, 16, 18, 0.78),   # internas - mais pétalas + mais vértices
+        (22, 1.05, 1.22, 0.16, 0.30, 20, 22, 0.80),   # medianas - mais pétalas + mais vértices
+        (32, 1.52, 1.35, 0.18, 0.62, 22, 24, 0.82),   # externas - mais pétalas + mais vértices
     ]
     for count, scale, tc, to, phase, us, vs, r0 in layers:
         for i in range(count):
@@ -179,7 +179,7 @@ def animate_petals(p, bloom, t):
 # DISCO (sementes) + CAULE + FOLHAS (estaticos)
 # =========================================================
 def build_disc():
-    N = 3600
+    N = 6400
     R = 0.84
     pos, nor, rn, seed = [], [], [], []
     for i in range(N):
@@ -203,7 +203,7 @@ def build_disc():
 def build_stem():
     """Caule: tubo verde afinando para baixo, com leve encurvamento."""
     pos, nor, lenv = [], [], []
-    ns, nr = 60, 14
+    ns, nr = 90, 20
     y0, y1 = -0.9, -3.0
     for si in range(ns):
         s = si / (ns - 1)
@@ -260,7 +260,7 @@ def build_plant():
     ]
     lp, ln, lu = [], [], []
     for (o, m, L) in leaves:
-        a, b, c = _leaf(o, m, L, 0.16)
+        a, b, c = _leaf(o, m, L, 0.16, us=20, vs=16)
         lp.append(a); ln.append(b); lu.append(c)
 
     return {
@@ -294,146 +294,46 @@ def sample_text(text, font, step=3, threshold=60):
     return u, v, b, (w / float(h))
 
 
-# Configuração do texto "Anna" como superfície 2D curva no espaço 3D
-# (escala, z_start, z_end, offset_x, offset_y, tilt_x, tilt_y, veloc_giro, fase, brilho, profundidade_curva)
-# z_start: atrás da flor (visível, > -cam_dist)
-# z_end:  posição Z final (perto da flor mas visível)
-# offset_x/y: deslocamento final - LADO da flor, próx. ao centro da tela (menos fisheye)
+# (raio, altura, tilt_x, tilt_z, veloc_giro, fase, brilho, repeticoes)
 ANNA_LAYERS = [
-    (1.0, -3.0, +0.3, +2.2, +0.8, 0.15, 0.0, 0.25, 0.0, 1.00, 0.5),   # principal - direita, próximo centro
-    (1.0, -3.5, +0.1, -2.5, -0.5, 0.35, 0.1, -0.18, 1.2, 0.85, 0.7),  # eco - esquerda
+    (3.00, 1.02, 0.10, 0.00, 0.38, 0.0, 1.0, 4),
+    (3.55, 0.86, 0.95, 0.18, -0.25, 1.7, 0.92, 3),
 ]
 
 
-def _organic_noise(seed, t, freq=1.0, amp=1.0, octaves=3):
-    """Ruído orgânico tipo Perlin simplificado: soma de senoidais com fases baseadas no seed."""
-    rng = np.random.default_rng(int(seed * 10000) & 0xFFFFFFFF)
-    phases = rng.uniform(0, 2*np.pi, octaves)
-    freqs = freq * (2.0 ** np.arange(octaves))
-    amps = amp * (0.5 ** np.arange(octaves))
-    out = 0.0
-    for f, a, ph in zip(freqs, amps, phases):
-        out += a * np.sin(f * t + ph)
-    return out
-
-
-def anna_cloud(t, U, V, aspect, bloom=1.0, hug=0.0):
-    """
-    Anna como superfície 2D LEGÍVEL vindo de TRÁS da flor.
-    Começa atrás (z≈-3), passa por cima/ao redor, termina À FRENTE (z≈+1.5).
-    Flor oclui naturalmente nas bordas = efeito "abraço" legível.
-    
-    bloom: 0..1 - abertura sincronizada com a flor
-    hug:   0..1 - progresso da aproximação (vem de trás, passa para frente)
-    """
+def anna_cloud(t, U, V, aspect):
+    """Constroi os pontos do texto em aneis 3D ondulantes (retorna pos, normal, brilho)."""
     if U.size == 0:
         return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0)
 
-    # Abertura suave (cúbica como a flor)
-    b = bloom * bloom * bloom
-    
-    # Progresso do "abraço": smoothstep com micro-overshoot orgânico
-    h = hug * hug * (3.0 - 2.0 * hug)
-    h_organic = h + 0.05 * np.sin(h * np.pi) * (1.0 - h)
-
-    # Coordenadas do texto: U,V em [-0.5, 0.5] x [-0.5, 0.5]
-    u = U
-    v = V
-    
-    # "DNA" orgânico por ponto
-    seed_x = (u + 0.5) * 12.34 + 0.1
-    seed_y = (v + 0.5) * 56.78 + 0.2
-    seed_t = (u + 0.5) * 9.99 + 0.3
-    
+    p = U + 0.5
     pos_list, nor_list, br_list = [], [], []
-    
-    for layer_idx, (scale, z_start, z_end, offset_x, offset_y, tilt_x, tilt_y, spin, ph, bright, curve_depth) in enumerate(ANNA_LAYERS):
-        # ===== SUPERFÍCIE BASE 2D -> 3D =====
-        x_base = u * scale * 3.5
-        y_base = v * scale * 2.0
-        
-        # Curvatura orgânica suave (bowl raso)
-        r_from_center = np.sqrt(u*u + v*v) / 0.7
-        z_curve = -curve_depth * (r_from_center ** 1.5)
-        
-        # ===== MOVIMENTO ORGÂNICO =====
-        breath = 0.10 * np.sin(t * 0.65 + ph)
-        wave_u = 0.06 * np.sin(t * 0.45 + u * 6.0 + ph) * (1.0 - h_organic * 0.5)
-        wave_v = 0.05 * np.sin(t * 0.55 + v * 5.0 - ph) * (1.0 - h_organic * 0.5)
-        tremor = 0.015 * np.sin(t * 2.1 + seed_t * 4.0)
-        
-        # ===== Z: TRÁS (-3) -> LADO DA FLOR (+0.2 a +0.5) =====
-        # z_end é ao LADO da flor (z≈+0.5), não no centro (evita oclusão por pétalas)
-        z_target = z_end + z_curve
-        z = z_start + (z_target - z_start) * h_organic
-        
-        # Ondulação Z durante movimento
-        z += 0.12 * np.sin(t * 0.7 + r_from_center * 3.0 + ph) * (1.0 - h_organic)
-        
-        # ===== X,Y: FORMA DA LETRA + DESLOCAMENTO FINAL PARA LADO =====
-        x = x_base + wave_u + tremor
-        y = y_base + wave_v + tremor + breath * 0.2
-        
-        # Aplica offset final (hug completo = offset total) para contornar a flor
-        x += offset_x * h_organic
-        y += offset_y * h_organic
-        
-        # Rotação lenta da superfície inteira
-        angle = spin * t + 0.12 * np.sin(t * 0.35 + ph) * (1.0 - h_organic)
-        ca, sa = np.cos(angle), np.sin(angle)
-        x_rot = ca * x - sa * y
-        y_rot = sa * x + ca * y
-        x, y = x_rot, y_rot
-        
-        # Inclinação inicial (vem "deitada", endireita)
-        tilt_factor = 1.0 - h_organic * 0.8
-        if tilt_x:
-            y_t = y * np.cos(tilt_x * tilt_factor) - z * np.sin(tilt_x * tilt_factor)
-            z = y * np.sin(tilt_x * tilt_factor) + z * np.cos(tilt_x * tilt_factor)
-            y = y_t
-        if tilt_y:
-            x_t = x * np.cos(tilt_y * tilt_factor) + z * np.sin(tilt_y * tilt_factor)
-            z = -x * np.sin(tilt_y * tilt_factor) + z * np.cos(tilt_y * tilt_factor)
-            x = x_t
-        
-        # ===== NORMAL (aponta para câmera = +Z) =====
-        nx = -u * curve_depth * 1.2 * r_from_center * 0.5
-        ny = -v * curve_depth * 1.2 * r_from_center * 0.5
-        nz = np.ones_like(u)
-        nn = np.sqrt(nx*nx + ny*ny + nz*nz)
-        nx, ny, nz = nx/nn, ny/nn, nz/nn
-        
-        # Rotaciona normal junto
-        if tilt_x:
-            ny_t = ny * np.cos(tilt_x * tilt_factor) - nz * np.sin(tilt_x * tilt_factor)
-            nz = ny * np.sin(tilt_x * tilt_factor) + nz * np.cos(tilt_x * tilt_factor)
-            ny = ny_t
-        if tilt_y:
-            nx_t = nx * np.cos(tilt_y * tilt_factor) + nz * np.sin(tilt_y * tilt_factor)
-            nz = -nx * np.sin(tilt_y * tilt_factor) + nz * np.cos(tilt_y * tilt_factor)
-            nx = nx_t
-        nx_t = ca * nx - sa * ny
-        ny = sa * nx + ca * ny
-        nx = nx_t
-        
-        # ===== BRILHO: fade-in suave =====
-        visibility = h_organic * (0.5 + 0.5 * b)
-        heart = 0.08 * np.sin(t * 1.6 + ph) * h_organic
-        edge_fade = 1.0 - 0.25 * np.clip(r_from_center - 0.75, 0, 1) / 0.25
-        br = bright * visibility * (0.8 + 0.2 * h_organic + heart) * edge_fade
-        
-        pos_list.append(np.stack([x, y, z], axis=-1))
-        nor_list.append(np.stack([nx, ny, nz], axis=-1))
-        br_list.append(br)
+    for (R, Hs, tx, tz, spin, ph, bright, K) in ANNA_LAYERS:
+        ks = np.arange(K)
+        A = ((p[None, :] + ks[:, None]) / K) * (2.0 * math.pi) + spin * t + ph
+        Vr = np.broadcast_to(V[None, :], A.shape)
 
-    pos = np.concatenate(pos_list, axis=0)
-    nor = np.concatenate(nor_list, axis=0)
-    br  = np.concatenate(br_list, axis=0)
-    
-    if bloom <= 0:
-        br = br * 0.0
-    
-    return pos, nor, br
+        Aw = A + 0.08 * np.sin(t * 0.7 + Vr * 2.6 + ph) + 0.03 * np.sin(t * 1.3 + A * 1.5)
+        rad = R * (1.0 + 0.04 * np.sin(A * 2.0 + t * 1.1 + ph))
+        x = np.cos(Aw) * rad
+        z = np.sin(Aw) * rad
+        y = Vr * Hs + 0.05 * np.sin(A * 2.2 + t * 0.9 + ph) + 0.03 * np.sin(t * 1.5 + ph)
+
+        nx, ny, nz = np.cos(Aw), np.zeros_like(Aw), np.sin(Aw)
+        if tx or tz:
+            x, y, z = rot3v(x, y, z, tx, 0.0, tz)
+            nx, ny, nz = rot3v(nx, ny, nz, tx, 0.0, tz)
+        nn = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-9
+        nx, ny, nz = nx / nn, ny / nn, nz / nn
+        br = bright * (0.85 + 0.15 * np.sin(A * 2.0 + t * 0.6 + ph))
+
+        pos_list.append(np.stack([x.ravel(), y.ravel(), z.ravel()], axis=-1))
+        nor_list.append(np.stack([nx.ravel(), ny.ravel(), nz.ravel()], axis=-1))
+        br_list.append(br.ravel())
+
+    return (np.concatenate(pos_list, axis=0),
+            np.concatenate(nor_list, axis=0),
+            np.concatenate(br_list, axis=0))
 
 
 # =========================================================
@@ -444,8 +344,9 @@ class AsciiRenderer:
         pygame.font.init()
         path = self._find_font()
         self.font = pygame.font.Font(path, font_size)
-        self.adv = max(1, self.font.size("M")[0])
-        self.line = max(1, self.font.get_linesize())
+        # Packing equilibrado: 80% largura, 88% altura
+        self.adv = max(1, int(self.font.size("M")[0] * 0.80))
+        self.line = max(1, int(self.font.get_linesize() * 0.88))
         self.cols = max(1, width // self.adv)
         self.rows = max(1, height // self.line)
         self.sw = self.cols * self.adv
@@ -509,8 +410,8 @@ class Scene:
         self.plant = build_plant()
 
         big_path = pygame.font.match_font("dejavusansmonobold") or renderer._find_font()
-        big = pygame.font.Font(big_path, 240)
-        self.U, self.V, self.B, self.aspect = sample_text(text, big, step=2)
+        big = pygame.font.Font(big_path, 200)
+        self.U, self.V, self.B, self.aspect = sample_text(text, big, step=3)
 
         self.focal = FISHEYE_FOCAL * renderer.sh
         self.cam_dist = CAM_DIST
@@ -538,17 +439,11 @@ class Scene:
         rz = 0.04 * math.sin(t * 0.3)
         R = rot_matrix(rx, ry, rz)
 
-        # ---- animacao do Anna: abertura sincronizada com a flor + abraco ---
-        # O abraco comeca quando a flor ja esta bem aberta (bloom > 0.6)
-        # e dura ~4 segundos para completar o "abraco"
-        anna_bloom = np.clip((bloom - 0.15) / 0.85, 0.0, 1.0)  # comeca um pouco antes da flor
-        hug_progress = np.clip((bloom - 0.55) / 0.45, 0.0, 1.0)  # abraco comeca no meio da floração
-
         # ---- posicoes e normais de cada parte ----
         Pp, Np = animate_petals(self.petals, bloom, t)
         plant = self.plant
         if show_anna:
-            Pa, Na, bra = anna_cloud(t, self.U, self.V, self.aspect, bloom=anna_bloom, hug=hug_progress)
+            Pa, Na, bra = anna_cloud(t, self.U, self.V, self.aspect)
         else:
             Pa = np.zeros((0, 3)); Na = np.zeros((0, 3)); bra = np.zeros(0)
         n_anna = Pa.shape[0]
