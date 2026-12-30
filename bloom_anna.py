@@ -109,9 +109,9 @@ def build_petals(rng):
 
     # (n, escala, tilt_fechado, tilt_aberto, fase, u_steps, v_steps, raio_base)
     layers = [
-        (14, 0.62, 1.10, 0.13, 0.00, 16, 18, 0.78),   # internas - mais pétalas + mais vértices
-        (22, 1.05, 1.22, 0.16, 0.30, 20, 22, 0.80),   # medianas - mais pétalas + mais vértices
-        (32, 1.52, 1.35, 0.18, 0.62, 22, 24, 0.82),   # externas - mais pétalas + mais vértices
+        (12, 0.62, 1.10, 0.13, 0.00, 14, 16, 0.78),   # internas
+        (18, 1.05, 1.22, 0.16, 0.30, 18, 20, 0.80),   # medianas
+        (26, 1.52, 1.35, 0.18, 0.62, 20, 22, 0.82),   # externas
     ]
     for count, scale, tc, to, phase, us, vs, r0 in layers:
         for i in range(count):
@@ -179,7 +179,7 @@ def animate_petals(p, bloom, t):
 # DISCO (sementes) + CAULE + FOLHAS (estaticos)
 # =========================================================
 def build_disc():
-    N = 6400
+    N = 4800
     R = 0.84
     pos, nor, rn, seed = [], [], [], []
     for i in range(N):
@@ -203,7 +203,7 @@ def build_disc():
 def build_stem():
     """Caule: tubo verde afinando para baixo, com leve encurvamento."""
     pos, nor, lenv = [], [], []
-    ns, nr = 90, 20
+    ns, nr = 72, 16
     y0, y1 = -0.9, -3.0
     for si in range(ns):
         s = si / (ns - 1)
@@ -260,7 +260,7 @@ def build_plant():
     ]
     lp, ln, lu = [], [], []
     for (o, m, L) in leaves:
-        a, b, c = _leaf(o, m, L, 0.16, us=20, vs=16)
+        a, b, c = _leaf(o, m, L, 0.16, us=16, vs=12)
         lp.append(a); ln.append(b); lu.append(c)
 
     return {
