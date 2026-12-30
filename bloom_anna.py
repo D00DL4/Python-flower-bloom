@@ -44,9 +44,9 @@ import pygame.surfarray as surfarray
 # =========================================================
 # CONFIGURACAO
 # =========================================================
-WIDTH, HEIGHT = 1600, 900     # resolucao alvo (ajustada ao tamanho da celula)
+WIDTH, HEIGHT = 1280, 720     # resolucao alvo (ajustada ao tamanho da celula)
 FPS = 30
-FONT_SIZE = 7                 # menor = mais "pixels" ASCII (mais pesado)
+FONT_SIZE = 8                 # menor = mais "pixels" ASCII (mais pesado)
 BLOOM_DURATION = 8.0          # segundos ate abrir totalmente
 TEXT = "Anna"
 
