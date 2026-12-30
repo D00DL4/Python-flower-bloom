@@ -427,7 +427,7 @@ class Scene:
         self._c_leaf_a = np.array([22, 70, 24])
         self._c_leaf_b = np.array([92, 160, 52])
 
-    def render(self, screen, t, bloom, warp=True, show_anna=True):
+    def render(self, screen, t, bloom, warp=True, show_anna=True, show_signature=True):
         r = self.r
         cols, rows = r.cols, r.rows
         sw, sh = r.sw, r.sh
@@ -557,10 +557,37 @@ class Scene:
         r.char_idx.ravel()[idx[win]] = ci
         r.color.reshape(-1, 3)[idx[win]] = col_i[win].astype(np.uint8)
 
+        # ---- assinatura "Anna" (autografo no canto inferior direito) ----
+        if show_signature:
+            self._draw_signature(r)
+
         # ---- compoe ----
         # (sem screen.fill: o blit_array ja cobre a tela inteira)
         r.compose(screen)
         pygame.display.flip()
+
+    def _draw_signature(self, r):
+        """Escreve 'Anna' como um autografo ASCII no canto inferior direito."""
+        font_sig = pygame.font.Font(r._find_font(), max(8, r.adv))
+        surf = font_sig.render("Anna", True, (255, 255, 255), (0, 0, 0))
+        arr = surfarray.array3d(surf)
+        lum = arr[:, :, 0].astype(np.float64)
+        w, h = lum.shape
+
+        base_col = r.cols - w - 2   # margem direita
+        base_row = r.rows - h - 1   # margem inferior
+        if base_col < 0 or base_row < 0:
+            return
+
+        # caracteres mais densos + dourado = parece tinta de caneta
+        for yy in range(h):
+            ry_ = base_row + yy
+            for xx in range(w):
+                if lum[xx, yy] > 150:
+                    cx = base_col + xx
+                    if 0 <= cx < r.cols and 0 <= ry_ < r.rows:
+                        r.char_idx[ry_, cx] = self.r.n - 1
+                        r.color[ry_, cx] = self._GOLD
 
 
 # =========================================================
@@ -578,6 +605,10 @@ def main():
                     help="Renderiza frames para PNG em DIR (sem abrir janela).")
     ap.add_argument("--times", default="0,2,4,6,8,10,12",
                     help="Tempos (s) para os frames de preview, separados por virgula.")
+    ap.add_argument("--signature", action="store_true", default=True,
+                    help="Mostra a assinatura 'Anna' no canto inferior direito.")
+    ap.add_argument("--no-signature", dest="signature", action="store_false",
+                    help="Oculta a assinatura.")
     args = ap.parse_args()
 
     preview = args.preview is not None
@@ -601,7 +632,7 @@ def main():
         for t in times:
             raw = min(1.0, t / args.duration)
             bloom = 1.0 - (1.0 - raw) ** 3
-            scene.render(screen, t, bloom)
+            scene.render(screen, t, bloom, show_signature=args.signature)
             out = os.path.join(args.preview, f"frame_{t:05.1f}.png")
             pygame.image.save(screen, out)
             print("salvo:", out)
@@ -612,6 +643,7 @@ def main():
     start_ticks = pygame.time.get_ticks()
     running, paused = True, False
     warp, show_anna = True, True
+    show_signature = args.signature
     elapsed = 0.0
 
     while running:
@@ -628,6 +660,8 @@ def main():
                     show_anna = not show_anna
                 elif event.key == pygame.K_w:
                     warp = not warp
+                elif event.key == pygame.K_s:
+                    show_signature = not show_signature
                 elif event.key == pygame.K_SPACE:
                     paused = not paused
                     if not paused:
@@ -639,7 +673,8 @@ def main():
         raw = min(1.0, elapsed / args.duration)
         bloom = 1.0 - (1.0 - raw) ** 3
 
-        scene.render(screen, elapsed, bloom, warp=warp, show_anna=show_anna)
+        scene.render(screen, elapsed, bloom, warp=warp, show_anna=show_anna,
+                     show_signature=show_signature)
         clock.tick(args.fps)
 
     pygame.quit()
