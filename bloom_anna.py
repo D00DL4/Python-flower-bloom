@@ -301,10 +301,22 @@ ANNA_LAYERS = [
 ]
 
 
-def anna_cloud(t, U, V, aspect):
-    """Constroi os pontos do texto em aneis 3D ondulantes (retorna pos, normal, brilho)."""
+def anna_cloud(t, U, V, aspect, bloom=1.0, hug=0.0):
+    """
+    Constroi os pontos do texto em aneis 3D com animacao de abertura + abraco.
+    
+    bloom: 0..1 - abertura do texto (igual a flor)
+    hug:   0..1 - intensidade do "abraco" vindo de tras da flor
+    """
     if U.size == 0:
         return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0)
+
+    # Fator de "abertura" suave (igual a flor: cubica para aceleracao suave)
+    b = bloom * bloom * bloom
+    
+    # Fator de abraco: comeca atras da flor (z negativo) e envolve para frente
+    # hug=0 -> texto atras da flor (invisivel); hug=1 -> posicao final nos aneis
+    h = hug * hug * (3.0 - 2.0 * hug)  # smoothstep
 
     p = U + 0.5
     pos_list, nor_list, br_list = [], [], []
@@ -313,27 +325,52 @@ def anna_cloud(t, U, V, aspect):
         A = ((p[None, :] + ks[:, None]) / K) * (2.0 * math.pi) + spin * t + ph
         Vr = np.broadcast_to(V[None, :], A.shape)
 
+        # Ondulacao suave
         Aw = A + 0.08 * np.sin(t * 0.7 + Vr * 2.6 + ph) + 0.03 * np.sin(t * 1.3 + A * 1.5)
         rad = R * (1.0 + 0.04 * np.sin(A * 2.0 + t * 1.1 + ph))
+        
+        # Posicao base no anel
         x = np.cos(Aw) * rad
         z = np.sin(Aw) * rad
         y = Vr * Hs + 0.05 * np.sin(A * 2.2 + t * 0.9 + ph) + 0.03 * np.sin(t * 1.5 + ph)
 
+        # --- ABRACO: comeca atras da flor (z ~ -4) e vem para frente ---
+        # A flor esta centrada em z=0 com raio ~3, entao comeca em z ~ -4 a -5
+        z_hug_start = -4.5 - R * 0.3  # camadas mais externas comecam mais atras
+        z = z * h + z_hug_start * (1.0 - h)
+        
+        # Tambem escala o raio durante o abraco (comeca compacto, expande)
+        rad_hug = rad * h + rad * 0.3 * (1.0 - h)
+        x = np.cos(Aw) * rad_hug
+        z = np.sin(Aw) * rad_hug + (z - np.sin(Aw) * rad)  # mantem a transicao z
+        
+        # Y tambem sobe suavemente durante o abraco (vem de baixo)
+        y = y * h + (y - Hs * 0.5) * (1.0 - h)
+
+        # Normal base
         nx, ny, nz = np.cos(Aw), np.zeros_like(Aw), np.sin(Aw)
         if tx or tz:
             x, y, z = rot3v(x, y, z, tx, 0.0, tz)
             nx, ny, nz = rot3v(nx, ny, nz, tx, 0.0, tz)
         nn = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-9
         nx, ny, nz = nx / nn, ny / nn, nz / nn
-        br = bright * (0.85 + 0.15 * np.sin(A * 2.0 + t * 0.6 + ph))
+        
+        # Brilho: fade-in com bloom + pulso suave durante o abraco
+        br = bright * (0.6 + 0.4 * h) * b * (0.85 + 0.15 * np.sin(A * 2.0 + t * 0.6 + ph))
 
         pos_list.append(np.stack([x.ravel(), y.ravel(), z.ravel()], axis=-1))
         nor_list.append(np.stack([nx.ravel(), ny.ravel(), nz.ravel()], axis=-1))
         br_list.append(br.ravel())
 
-    return (np.concatenate(pos_list, axis=0),
-            np.concatenate(nor_list, axis=0),
-            np.concatenate(br_list, axis=0))
+    pos = np.concatenate(pos_list, axis=0)
+    nor = np.concatenate(nor_list, axis=0)
+    br  = np.concatenate(br_list, axis=0)
+    
+    # Fade-out total se bloom=0
+    if bloom <= 0:
+        br = br * 0.0
+    
+    return pos, nor, br
 
 
 # =========================================================
@@ -427,7 +464,7 @@ class Scene:
         self._c_leaf_a = np.array([22, 70, 24])
         self._c_leaf_b = np.array([92, 160, 52])
 
-    def render(self, screen, t, bloom, warp=True, show_anna=True, show_signature=True):
+    def render(self, screen, t, bloom, warp=True, show_anna=True):
         r = self.r
         cols, rows = r.cols, r.rows
         sw, sh = r.sw, r.sh
@@ -438,11 +475,17 @@ class Scene:
         rz = 0.04 * math.sin(t * 0.3)
         R = rot_matrix(rx, ry, rz)
 
+        # ---- animacao do Anna: abertura sincronizada com a flor + abraco ---
+        # O abraco comeca quando a flor ja esta bem aberta (bloom > 0.6)
+        # e dura ~4 segundos para completar o "abraco"
+        anna_bloom = np.clip((bloom - 0.15) / 0.85, 0.0, 1.0)  # comeca um pouco antes da flor
+        hug_progress = np.clip((bloom - 0.55) / 0.45, 0.0, 1.0)  # abraco comeca no meio da floração
+
         # ---- posicoes e normais de cada parte ----
         Pp, Np = animate_petals(self.petals, bloom, t)
         plant = self.plant
         if show_anna:
-            Pa, Na, bra = anna_cloud(t, self.U, self.V, self.aspect)
+            Pa, Na, bra = anna_cloud(t, self.U, self.V, self.aspect, bloom=anna_bloom, hug=hug_progress)
         else:
             Pa = np.zeros((0, 3)); Na = np.zeros((0, 3)); bra = np.zeros(0)
         n_anna = Pa.shape[0]
@@ -557,43 +600,10 @@ class Scene:
         r.char_idx.ravel()[idx[win]] = ci
         r.color.reshape(-1, 3)[idx[win]] = col_i[win].astype(np.uint8)
 
-        # ---- assinatura "Anna" (autografo no canto inferior direito) ----
-        if show_signature:
-            self._draw_signature(r)
-
         # ---- compoe ----
         # (sem screen.fill: o blit_array ja cobre a tela inteira)
         r.compose(screen)
         pygame.display.flip()
-
-    def _draw_signature(self, r):
-        """Escreve 'Anna' como um autografo ASCII legivel no canto inferior direito."""
-        # Fonte maior: ~20-24px em vez de 8px
-        sig_font_size = max(20, r.adv * 2)
-        font_sig = pygame.font.Font(r._find_font(), sig_font_size)
-        # bold + render mais grosso
-        font_sig.set_bold(True)
-        surf = font_sig.render("Anna", True, (255, 255, 255), (0, 0, 0))
-        arr = surfarray.array3d(surf)
-        lum = arr[:, :, 0].astype(np.float64)
-        w, h = lum.shape
-
-        # Margem generosa
-        margin_x, margin_y = 4, 3
-        base_col = r.cols - w - margin_x
-        base_row = r.rows - h - margin_y
-        if base_col < 0 or base_row < 0:
-            return
-
-        # Threshold mais baixo pega mais contorno; usa @ (indice n-1) para maximo contraste
-        for yy in range(h):
-            ry_ = base_row + yy
-            for xx in range(w):
-                if lum[xx, yy] > 80:  # threshold mais permissivo
-                    cx = base_col + xx
-                    if 0 <= cx < r.cols and 0 <= ry_ < r.rows:
-                        r.char_idx[ry_, cx] = self.r.n - 1  # '@' = mais denso
-                        r.color[ry_, cx] = self._GOLD
 
 
 # =========================================================
@@ -611,10 +621,6 @@ def main():
                     help="Renderiza frames para PNG em DIR (sem abrir janela).")
     ap.add_argument("--times", default="0,2,4,6,8,10,12",
                     help="Tempos (s) para os frames de preview, separados por virgula.")
-    ap.add_argument("--signature", action="store_true", default=True,
-                    help="Mostra a assinatura 'Anna' no canto inferior direito.")
-    ap.add_argument("--no-signature", dest="signature", action="store_false",
-                    help="Oculta a assinatura.")
     args = ap.parse_args()
 
     preview = args.preview is not None
@@ -638,7 +644,7 @@ def main():
         for t in times:
             raw = min(1.0, t / args.duration)
             bloom = 1.0 - (1.0 - raw) ** 3
-            scene.render(screen, t, bloom, show_signature=args.signature)
+            scene.render(screen, t, bloom)
             out = os.path.join(args.preview, f"frame_{t:05.1f}.png")
             pygame.image.save(screen, out)
             print("salvo:", out)
@@ -649,7 +655,6 @@ def main():
     start_ticks = pygame.time.get_ticks()
     running, paused = True, False
     warp, show_anna = True, True
-    show_signature = args.signature
     elapsed = 0.0
 
     while running:
@@ -666,8 +671,6 @@ def main():
                     show_anna = not show_anna
                 elif event.key == pygame.K_w:
                     warp = not warp
-                elif event.key == pygame.K_s:
-                    show_signature = not show_signature
                 elif event.key == pygame.K_SPACE:
                     paused = not paused
                     if not paused:
@@ -679,8 +682,7 @@ def main():
         raw = min(1.0, elapsed / args.duration)
         bloom = 1.0 - (1.0 - raw) ** 3
 
-        scene.render(screen, elapsed, bloom, warp=warp, show_anna=show_anna,
-                     show_signature=show_signature)
+        scene.render(screen, elapsed, bloom, warp=warp, show_anna=show_anna)
         clock.tick(args.fps)
 
     pygame.quit()

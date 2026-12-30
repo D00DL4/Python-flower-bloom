@@ -1,7 +1,7 @@
 # 🌻 flor-girassol
 
 Uma animação em **ASCII** de um girassol desabrochando, com o nome **"Anna"**
-girando ao redor da flor — e sua assinatura no canto inferior direito da tela.
+girando ao redor da flor em anéis dourados 3D.
 
 É puro Python — desenha tudo com caracteres de terminal (em alta resolução,
 com efeito de lente "olho de peixe").
@@ -11,11 +11,12 @@ com efeito de lente "olho de peixe").
 ## O que é
 
 Um girassol 3D que abre devagar, pétala por pétala (cada uma no seu tempo,
-como asas tremulando ao vento). O caule e as folhas completam a planta, e a
-palavra **"Anna"** dança em volta de tudo, num dourado que combina com a flor.
+como asas tremulando ao vento). O caule e as folhas completam a planta.
 
-No canto inferior direito fica a **"assinatura Anna"** — um "Anna" menor,
-como um autógrafo em ASCII.
+A palavra **"Anna"** aparece em **anéis dourados 3D** que orbitam a flor.
+Ela tem sua própria animação de **abertura sincronizada com a flor** e, 
+no momento certo, faz um **"abraço" vindo por trás da flor** — os anéis 
+nascem atrás do caule, envolvem a flor e se expandem para a posição final.
 
 Tudo renderizado como arte ASCII: cada "pixel" é um caractere (` . : ; - = + *
 # % @`), colorido e com brilho.
@@ -38,15 +39,7 @@ Controles:
 | `R`        | Reinicia o desabrochar       |
 | `A`        | Liga/desliga o "Anna" girante |
 | `W`        | Liga/desliga a distorção     |
-| `S`        | Liga/desliga a assinatura    |
 | `Espaço`   | Pausa                        |
-
-Também dá para ligar/desligar a assinatura na linha de comando:
-
-```bash
-python bloom_anna.py --no-signature   # oculta o autografo
-python bloom_anna.py --signature      # mostra (padrao)
-```
 
 Dá para aumentar a resolução e os detalhes:
 
@@ -56,7 +49,7 @@ python bloom_anna.py --width 1920 --height 1080 --font-size 7
 
 ## O que tem aqui
 
-- `bloom_anna.py` — a animação (girassol + Anna + assinatura).
+- `bloom_anna.py` — a animação (girassol + Anna em anéis com abraço).
 - `bloom3d.py` — a versão antiga (só a flor, sem Anna e sem caule).
 - `preview.gif` — uma amostra do resultado.
 - `make_gif.py` — gera o `preview.gif` (precisa de `Pillow`).
