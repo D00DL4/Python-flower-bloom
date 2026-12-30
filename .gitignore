@@ -1,10 +1,10 @@
-# ---- Python ----
+
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 
-# ---- Ambiente virtual (nunca versionar) ----
+
 .venv/
 venv/
 env/
@@ -12,7 +12,7 @@ ENV/
 env.bak/
 *.venv
 
-# ---- Segredos (nunca versionar) ----
+
 .env
 .env.*
 *.pem
@@ -22,7 +22,7 @@ token*
 credentials
 *.git-credentials
 
-# ---- Ferramentas / lixo de editor ----
+
 *.log
 .idea/
 .vscode/
